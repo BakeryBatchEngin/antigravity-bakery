@@ -120,10 +120,15 @@ export async function POST(req: Request) {
       try {
         const parsed = JSON.parse(sheetNamesRaw);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          targetSheetNames = parsed.map(s => String(s).trim()).filter(Boolean);
+          // 生のシート名とトリム後の両方を候補として含める（末尾スペース等の吸収）
+          const rawNames = parsed.map(s => String(s)).filter(Boolean);
+          const trimmedNames = parsed.map(s => String(s).trim()).filter(Boolean);
+          targetSheetNames = Array.from(new Set([...rawNames, ...trimmedNames]));
         }
       } catch {
-        targetSheetNames = sheetNamesRaw.split(',').map(s => s.trim()).filter(Boolean);
+        const parts = sheetNamesRaw.split(',').filter(Boolean);
+        const trimmed = parts.map(s => s.trim()).filter(Boolean);
+        targetSheetNames = Array.from(new Set([...parts, ...trimmed]));
       }
     }
 

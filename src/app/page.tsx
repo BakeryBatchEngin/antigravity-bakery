@@ -142,8 +142,11 @@ export default function Home() {
       const wb = new ExcelJS.Workbook();
       await wb.xlsx.load(buffer);
 
-      // 選択されなかったシートを削除して軽量化
-      const sheetsToRemove = wb.worksheets.filter(ws => !selectedSheets.includes(ws.name));
+      // 選択されなかったシートを削除して軽量化（前後スペースの有無に関わらず安全に判定）
+      const selectedTrimmedSet = new Set(selectedSheets.map(s => s.trim()));
+      const sheetsToRemove = wb.worksheets.filter(
+        ws => !selectedSheets.includes(ws.name) && !selectedTrimmedSet.has(ws.name.trim())
+      );
       for (const ws of sheetsToRemove) {
         wb.removeWorksheet(ws.id);
       }

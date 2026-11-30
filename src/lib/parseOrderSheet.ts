@@ -425,10 +425,18 @@ export async function parseOrderSheet(data: Uint8Array, targetSheetNames?: strin
     throw new Error('ワークシートが見つかりません。');
   }
 
-  // 解析対象のワークシートを決定
+  // 解析対象のワークシートを決定（完全一致 ＋ 前後スペース除去による一致も許容）
   let targetSheets: ExcelJS.Worksheet[] = [];
   if (targetSheetNames && targetSheetNames.length > 0) {
-    targetSheets = workbook.worksheets.filter(ws => targetSheetNames.includes(ws.name));
+    const rawTargetSet = new Set(targetSheetNames);
+    const trimmedTargetSet = new Set(
+      targetSheetNames.map(s => s.replace(/^[\s\u3000\u00A0\u200B\uFEFF]+|[\s\u3000\u00A0\u200B\uFEFF]+$/g, ''))
+    );
+    targetSheets = workbook.worksheets.filter(ws => {
+      if (rawTargetSet.has(ws.name)) return true;
+      const wsTrimmed = ws.name.replace(/^[\s\u3000\u00A0\u200B\uFEFF]+|[\s\u3000\u00A0\u200B\uFEFF]+$/g, '');
+      return trimmedTargetSet.has(wsTrimmed);
+    });
   }
   if (targetSheets.length === 0) {
     targetSheets = [workbook.worksheets[0]];
