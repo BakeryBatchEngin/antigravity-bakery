@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import LossTrendChart from '@/components/analytics/LossTrendChart';
+import LossAiChatSection from '@/components/LossAiChatSection';
 import { getWeekInfoFromDate } from '@/lib/lossWeekUtils';
 
 // ==========================================
@@ -170,6 +171,7 @@ export default function LossAnalyticsPage() {
   const { user, stores, activeStoreId } = useAuth();
   const canSwitchStore =
     user?.role === 'company_loss_manager' || user?.role === 'area_loss_manager' || user?.role === 'admin' || user?.role === 'super_admin';
+  const canUseMultiStoreAi = canSwitchStore;
 
   // 表示モード (day | week | month | year)
   const [mode, setMode] = useState<'day' | 'week' | 'month' | 'year'>('week');
@@ -762,14 +764,17 @@ export default function LossAnalyticsPage() {
              A. 日次モード（従来の詳細テーブル ＋ AIコメントカード）
              ========================================================= */
           !dayData || dayData.rows.length === 0 ? (
-            <div className="bg-white rounded-2xl shadow-sm border p-12 text-center text-gray-500 space-y-3">
-              <ShoppingBag className="w-12 h-12 text-gray-300 mx-auto" />
-              <p className="font-bold text-base text-gray-700">
-                {targetDate} の販売オーダーまたはロス記録が見つかりません。
-              </p>
-              <p className="text-xs text-gray-400">
-                トップ画面の「オーダー表 一括読込」から当日の発注を取り込むか、日付を変更してください。
-              </p>
+            <div className="space-y-4">
+              <div className="bg-white rounded-2xl shadow-sm border p-12 text-center text-gray-500 space-y-3">
+                <ShoppingBag className="w-12 h-12 text-gray-300 mx-auto" />
+                <p className="font-bold text-base text-gray-700">
+                  {targetDate} の販売オーダーまたはロス記録が見つかりません。
+                </p>
+                <p className="text-xs text-gray-400">
+                  トップ画面の「オーダー表 一括読込」から当日の発注を取り込むか、日付を変更してください。
+                </p>
+              </div>
+              {canUseMultiStoreAi && <LossAiChatSection defaultOpen={true} />}
             </div>
           ) : (
             <>
@@ -948,6 +953,9 @@ export default function LossAnalyticsPage() {
                 </div>
               </div>
 
+              {/* 【中段】エリア・企業管理者向け AI多店舗データ分析アシスタント */}
+              {canUseMultiStoreAi && <LossAiChatSection defaultOpen={true} />}
+
               {/* 日次商品別 詳細実績テーブル */}
               <div className="bg-white rounded-2xl shadow-sm border overflow-hidden">
                 <div className="p-4 border-b bg-slate-50/70 flex items-center justify-between flex-wrap gap-2">
@@ -1096,8 +1104,11 @@ export default function LossAnalyticsPage() {
              B. 期間モード（週次・月次・年次：エクセル仕様準拠）
              ========================================================= */
           !periodData ? (
-            <div className="bg-white rounded-2xl shadow-sm border p-12 text-center text-gray-500">
-              データが見つかりませんでした。
+            <div className="space-y-4">
+              <div className="bg-white rounded-2xl shadow-sm border p-12 text-center text-gray-500">
+                データが見つかりませんでした。
+              </div>
+              {canUseMultiStoreAi && <LossAiChatSection defaultOpen={true} />}
             </div>
           ) : (
             <>
@@ -1329,6 +1340,9 @@ export default function LossAnalyticsPage() {
                   </table>
                 </div>
               </div>
+
+              {/* 【中段】エリア・企業管理者向け AI多店舗データ分析アシスタント */}
+              {canUseMultiStoreAi && <LossAiChatSection defaultOpen={true} />}
 
               {/* ③ 推移グラフ（Excel 16行目「グラフ」相当） */}
               <LossTrendChart segments={periodData.segments} />

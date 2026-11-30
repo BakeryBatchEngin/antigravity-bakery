@@ -1,20 +1,4 @@
-import { Pool } from 'pg';
-
-// Poolの遅延初期化
-let pool: Pool | null = null;
-
-function getPool(): Pool {
-  if (!pool) {
-    pool = new Pool({
-      connectionString: process.env.DATABASE_URL,
-      ssl: { rejectUnauthorized: false },
-      max: 5, // サーバーレス環境での同時接続上限
-      idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 5000,
-    });
-  }
-  return pool;
-}
+import { getPool } from './pgPool';
 
 /**
  * 【自動翻訳エンジン】
@@ -226,10 +210,18 @@ export class PgCompatibleDb {
       client.release();
     }
   }
+
+  // AI多店舗分析専用：読み取り専用クエリの実行
+  async runReadOnlyQuery(sql: string, params: any[] = []) {
+    const { runReadOnlyQuery } = await import('./readOnlyDb');
+    return await runReadOnlyQuery(sql, params, this.userContext || {});
+  }
 }
 
 // シングルトンインスタンス（後方互換・システム管理者用）
 const dbInstance = new PgCompatibleDb();
+
+export { runReadOnlyQuery } from './readOnlyDb';
 
 export async function getDb(user?: UserContext | null) {
   if (user) {

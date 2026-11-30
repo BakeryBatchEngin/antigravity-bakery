@@ -33,6 +33,7 @@ const ROLE_ACCESS = {
     '/api/sales-products',
     '/api/store-profile',
     '/api/loss-analytics',
+    '/api/loss-ai-chat',
   ],
   area_loss_manager: [
     '/store-manager',
@@ -42,6 +43,7 @@ const ROLE_ACCESS = {
     '/api/sales-products',
     '/api/store-profile',
     '/api/loss-analytics',
+    '/api/loss-ai-chat',
   ],
   tokyo_store: [
     '/xmas',
