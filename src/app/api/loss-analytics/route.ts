@@ -416,7 +416,8 @@ async function buildPeriodAnalytics(
     const price = master?.price ?? 0;
 
     const existing = mergedMap.get(key);
-    const orderQty = Number(w.order_quantity ?? existing?.orderQty ?? 0);
+    // 日次画面と集計基準を完全統一：正統な販売オーダー表の数値を最優先し、存在しない場合のみロス記録側の発注数を採用
+    const orderQty = Number(existing?.orderQty ?? w.order_quantity ?? 0);
     const deliveryDiff = Number(w.delivery_diff ?? 0);
     const wasteCount = Number(w.waste_count ?? 0);
     const sampleCount = Number(w.sample_count ?? 0);
@@ -427,7 +428,7 @@ async function buildPeriodAnalytics(
       storeId: w.store_id,
       date: w.target_date,
       productCode: w.product_code,
-      productName: master?.name || w.product_name || existing?.productName || '（名称不明）',
+      productName: master?.name || existing?.productName || w.product_name || '（名称不明）',
       category: cat,
       price,
       orderQty,

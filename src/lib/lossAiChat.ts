@@ -87,6 +87,9 @@ v_daily_base AS (
     COALESCE(p.category, '') AS category,
     COALESCE(p.retail_price, 0) AS price,
     COALESCE(o.quantity, w.order_quantity, 0) AS order_qty,
+    o.quantity AS order_table_qty,
+    w.order_quantity AS waste_table_qty,
+    (o.quantity IS NOT NULL AND w.order_quantity IS NOT NULL AND o.quantity <> w.order_quantity) AS is_order_mismatched,
     COALESCE(w.delivery_diff, 0) AS delivery_diff,
     COALESCE(w.waste_count, 0) AS waste_qty,
     COALESCE(w.sample_count, 0) AS sample_qty,
@@ -130,7 +133,11 @@ export const SCHEMA_DESCRIPTION = `
    store_id, store_name, store_code,
    target_date (TEXT 'YYYY-MM-DD'。日付計算が必要なら target_date::date),
    product_code, product_name, category, price(売価),
-   order_qty(オーダー数), delivery_diff(納品差異), delivered_qty(納品数=オーダー+差異),
+   order_qty(オーダー数。オーダー表優先),
+   order_table_qty(当初の販売オーダー表に記録された発注数),
+   waste_table_qty(店舗がロスパン登録時に入力した発注数),
+   is_order_mismatched(オーダー表とロス登録側の発注数に差異・入力齟齬がある場合 true),
+   delivery_diff(納品差異), delivered_qty(納品数=オーダー+差異),
    waste_qty(ロス数), sample_qty(試食数), sold_qty(販売数),
    order_amount(オーダー金額), delivered_amount(納品金額), sold_amount(販売金額),
    waste_amount(ロス金額), sample_amount(試食金額),
@@ -265,6 +272,9 @@ ${SCHEMA_DESCRIPTION}
 - SQL結果の数値を正確に使い、推測で数値を作らない。結果が0件ならその旨を伝える。
 - 結果の表は画面に自動で表示されるので、回答文に表全体を書き写さない。ポイントの要約（上位の傾向・気づき・注意点）を3〜6行程度で書く。
 - 金額は「12,345円」のようにカンマ区切りで書く。
+- 「異常な数値がある」「数値がおかしい」「なぜ〇〇個になっているのか？」「入力ミスはないか？」と尋ねられたときは、
+  v_daily から is_order_mismatched や order_table_qty, waste_table_qty を検索し、
+  当初のオーダー表とロス記録側の入力値にズレがないか（店舗の誤入力がないか）を調査して、該当店舗と日付・商品名を特定して報告する。
 - 「エクセルで出力して」「Excelにして」「ダウンロードしたい」などの要望があったら、直前の結果表を使って
   {"action":"respond","message":"Excelファイルを作成しました。下のボタンからダウンロードできます。","exportExcel":true,"excelTitle":"ファイル名向けの短いタイトル"} を返す。
   （別の集計を求められた場合は、先に query で調べてから exportExcel を true にして respond する）
