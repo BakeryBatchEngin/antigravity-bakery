@@ -13,6 +13,7 @@ import {
   Bot,
   User,
   Info,
+  ArrowRight,
 } from 'lucide-react';
 
 interface ResultTable {
@@ -212,26 +213,35 @@ export default function LossAiChatSection({ defaultOpen = true }: LossAiChatSect
   };
 
   return (
-    <div className="bg-gradient-to-br from-emerald-50/70 via-white to-teal-50/60 rounded-2xl shadow-sm border border-emerald-200 overflow-hidden transition-all duration-200">
+    <div
+      className="rounded-2xl shadow-[0_0_30px_rgba(16,185,129,0.12)] border border-emerald-500/30 overflow-hidden transition-all duration-200 bg-[#071317] relative text-slate-100"
+      style={{
+        backgroundImage:
+          'linear-gradient(to right, rgba(20, 184, 166, 0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(20, 184, 166, 0.08) 1px, transparent 1px)',
+        backgroundSize: '24px 24px',
+      }}
+    >
       {/* アコーディオン・ヘッダーバー */}
-      <div className="p-3.5 sm:p-4 bg-white/90 border-b border-emerald-100 flex items-center justify-between gap-3 select-none">
+      <div className="p-3.5 sm:p-4 bg-[#0a1820]/90 border-b border-teal-900/60 backdrop-blur-xs flex items-center justify-between gap-3 select-none">
         <div
           onClick={() => setIsOpen(!isOpen)}
-          className="flex items-center gap-2.5 cursor-pointer flex-1 min-w-0"
+          className="flex items-center gap-3 cursor-pointer flex-1 min-w-0"
         >
-          <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs">
-            <Sparkles className="w-4 h-4" />
+          <div className="w-9 h-9 rounded-xl bg-emerald-950/80 border border-emerald-400/40 text-emerald-300 flex items-center justify-center flex-shrink-0 shadow-[0_0_12px_rgba(52,211,153,0.3)]">
+            <Sparkles className="w-4 h-4 text-emerald-300 drop-shadow-[0_0_6px_rgba(52,211,153,0.8)]" />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-sm sm:text-base font-extrabold text-emerald-950 flex items-center gap-1.5">
-                <span>🤖 AI BAKERYENGINE</span>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h3 className="text-sm sm:text-base font-black text-emerald-400 flex items-center gap-1.5 tracking-wide drop-shadow-[0_0_8px_rgba(52,211,153,0.3)]">
+                <Bot className="w-4 h-4 text-emerald-400" />
+                <span>AI BAKERYENGINE</span>
               </h3>
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full border border-emerald-500/40 bg-emerald-950/70 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.2)] flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_6px_#34d399]" />
                 売上とロス分析用のクローズドなAIエンジン
               </span>
             </div>
-            <p className="text-xs text-gray-500 truncate mt-0.5">
+            <p className="text-xs text-teal-200/60 truncate mt-0.5 font-medium">
               チャットでデータ分析と出力ができます。
             </p>
           </div>
@@ -242,7 +252,7 @@ export default function LossAiChatSection({ defaultOpen = true }: LossAiChatSect
             <button
               type="button"
               onClick={() => setItems([])}
-              className="inline-flex items-center gap-1 text-xs font-bold text-gray-500 hover:text-rose-600 px-2 py-1 rounded-lg hover:bg-rose-50 transition-colors"
+              className="inline-flex items-center gap-1 text-xs font-bold text-teal-300/70 hover:text-rose-400 px-2.5 py-1 rounded-lg border border-teal-900/40 hover:border-rose-900/60 hover:bg-rose-950/30 transition-colors"
               title="会話をリセット"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -252,7 +262,7 @@ export default function LossAiChatSection({ defaultOpen = true }: LossAiChatSect
           <button
             type="button"
             onClick={() => setIsOpen(!isOpen)}
-            className="p-1.5 rounded-lg text-emerald-800 hover:bg-emerald-100/70 transition-colors"
+            className="p-1.5 rounded-lg bg-slate-900/80 border border-teal-800/60 text-teal-300 hover:border-emerald-400 hover:text-white transition-colors"
             title={isOpen ? '折りたたむ' : '展開する'}
             aria-label={isOpen ? '折りたたむ' : '展開する'}
           >
@@ -266,9 +276,9 @@ export default function LossAiChatSection({ defaultOpen = true }: LossAiChatSect
         <div className="p-3 sm:p-5 space-y-4">
           {/* 初期の案内 ＆ クイック質問 */}
           {items.length === 0 && (
-            <div className="bg-white/80 rounded-xl border border-emerald-100 p-4 space-y-3">
-              <div className="flex items-start gap-2.5 text-xs sm:text-sm text-gray-700">
-                <Info className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
+            <div className="bg-[#0d1e26]/90 rounded-xl border border-teal-800/50 p-4 space-y-3.5 shadow-inner">
+              <div className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-200 leading-relaxed">
+                <Info className="w-4 h-4 text-cyan-400 flex-shrink-0 mt-0.5 drop-shadow-[0_0_6px_rgba(34,211,238,0.5)]" />
                 <p>
                   各店舗を個別に切り替えることなく、担当店舗全体の数値をまとめて質問・ランキング化できます。
                   気になる質問をタップするか、下の入力欄から自由に質問してください。
@@ -276,19 +286,21 @@ export default function LossAiChatSection({ defaultOpen = true }: LossAiChatSect
               </div>
 
               <div className="pt-1">
-                <p className="text-xs font-bold text-emerald-900 mb-2 flex items-center gap-1">
-                  <span>💡 よく使う質問（タップですぐに実行）:</span>
+                <p className="text-xs font-bold text-emerald-300 mb-2.5 flex items-center gap-1.5">
+                  <span className="text-emerald-400 drop-shadow-[0_0_6px_rgba(52,211,153,0.6)]">💡</span>
+                  <span>よく使う質問（タップですぐに実行）:</span>
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2.5">
                   {QUICK_QUESTIONS.map(q => (
                     <button
                       key={q}
                       type="button"
                       onClick={() => sendMessage(q)}
                       disabled={isSending}
-                      className="text-left px-3 py-2.5 rounded-xl border border-emerald-200 bg-white hover:bg-emerald-50 hover:border-emerald-300 text-emerald-900 font-bold text-xs sm:text-sm transition-all shadow-2xs disabled:opacity-50"
+                      className="flex items-center justify-between text-left px-4 py-3 rounded-xl border border-teal-800/60 bg-[#08151b] hover:bg-[#0d222c] hover:border-emerald-400/80 text-slate-200 font-medium text-xs sm:text-sm transition-all shadow-[0_2px_8px_rgba(0,0,0,0.3)] hover:shadow-[0_0_12px_rgba(52,211,153,0.15)] group disabled:opacity-50"
                     >
-                      {q}
+                      <span className="truncate">{q}</span>
+                      <ArrowRight className="w-4 h-4 text-emerald-400 group-hover:translate-x-0.5 transition-transform flex-shrink-0 ml-2" />
                     </button>
                   ))}
                 </div>
@@ -314,21 +326,21 @@ export default function LossAiChatSection({ defaultOpen = true }: LossAiChatSect
                     <div
                       className={`rounded-2xl p-3.5 sm:p-4 leading-relaxed text-xs sm:text-sm ${
                         item.role === 'user'
-                          ? 'bg-emerald-600 text-white rounded-tr-xs shadow-xs font-medium'
+                          ? 'bg-emerald-600 text-white rounded-tr-xs shadow-md font-medium border border-emerald-400/30'
                           : item.isError
-                          ? 'bg-rose-50 text-rose-900 border border-rose-200 rounded-tl-xs'
-                          : 'bg-white text-gray-800 border border-slate-200/90 rounded-tl-xs shadow-2xs font-medium'
+                          ? 'bg-rose-950/70 text-rose-200 border border-rose-800/60 rounded-tl-xs'
+                          : 'bg-[#0d1e26] text-slate-100 border border-teal-800/50 rounded-tl-xs shadow-[0_2px_10px_rgba(0,0,0,0.3)] font-medium'
                       }`}
                     >
                       <div className="whitespace-pre-wrap">{item.content}</div>
 
                       {/* SQL実行ログのアコーディオン */}
                       {item.queries && item.queries.length > 0 && (
-                        <div className="mt-3 pt-2.5 border-t border-slate-100">
+                        <div className="mt-3 pt-2.5 border-t border-teal-900/50">
                           <button
                             type="button"
                             onClick={() => toggleSql(item.id)}
-                            className="text-[11px] font-bold text-slate-500 hover:text-slate-800 flex items-center gap-1 transition-colors"
+                            className="text-[11px] font-bold text-teal-300/70 hover:text-teal-200 flex items-center gap-1 transition-colors"
                           >
                             <span>
                               {openSqlIds.includes(item.id) ? '▾' : '▸'} AIが実行した検索を確認 (
@@ -340,7 +352,7 @@ export default function LossAiChatSection({ defaultOpen = true }: LossAiChatSect
                               {item.queries.map((q, qidx) => (
                                 <div
                                   key={qidx}
-                                  className="bg-slate-900 text-slate-100 rounded-lg p-2.5 font-mono text-[11px] overflow-x-auto space-y-1"
+                                  className="bg-[#061015] border border-teal-900/60 text-slate-100 rounded-lg p-2.5 font-mono text-[11px] overflow-x-auto space-y-1"
                                 >
                                   <div className="text-emerald-400 font-bold">
                                     {qidx + 1}. {q.purpose}
@@ -361,11 +373,11 @@ export default function LossAiChatSection({ defaultOpen = true }: LossAiChatSect
 
                     {/* 集計結果テーブル */}
                     {item.table && (
-                      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs space-y-0">
+                      <div className="bg-[#0a1820] rounded-xl border border-teal-800/50 overflow-hidden shadow-lg space-y-0">
                         {/* テーブルヘッダー操作部 */}
-                        <div className="p-2.5 sm:p-3 bg-slate-50 border-b flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
-                            <TableIcon className="w-3.5 h-3.5 text-emerald-600" />
+                        <div className="p-2.5 sm:p-3 bg-[#0d1e26] border-b border-teal-800/50 flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-teal-300">
+                            <TableIcon className="w-3.5 h-3.5 text-cyan-400" />
                             <span>
                               集計結果: {item.table.totalRows.toLocaleString()} 件
                               {item.table.truncated && '（表示上限1000件）'}
@@ -375,7 +387,7 @@ export default function LossAiChatSection({ defaultOpen = true }: LossAiChatSect
                             type="button"
                             onClick={() => downloadExcel(item.id, item.table!, item.excelTitle)}
                             disabled={downloadingId === item.id}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold shadow-xs transition-colors"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-400 hover:to-emerald-500 disabled:opacity-50 text-slate-950 font-black rounded-lg text-xs shadow-[0_0_12px_rgba(52,211,153,0.3)] transition-all"
                           >
                             {downloadingId === item.id ? (
                               <>
@@ -394,24 +406,24 @@ export default function LossAiChatSection({ defaultOpen = true }: LossAiChatSect
                         {/* スクロール可能テーブル */}
                         <div className="overflow-x-auto max-h-96 overflow-y-auto">
                           <table className="w-full text-xs text-left border-collapse">
-                            <thead className="bg-slate-100 text-slate-700 font-bold sticky top-0 border-b select-none">
+                            <thead className="bg-[#0d1e26] text-emerald-300 font-bold sticky top-0 border-b border-teal-800/60 select-none">
                               <tr>
                                 {item.table.columns.map((col, idx) => (
-                                  <th key={idx} className="py-2 px-3 whitespace-nowrap">
+                                  <th key={idx} className="py-2.5 px-3.5 whitespace-nowrap">
                                     {col}
                                   </th>
                                 ))}
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-slate-100 text-slate-800">
+                            <tbody className="divide-y divide-teal-950/60 text-slate-200">
                               {item.table.rows.map((row, rIdx) => (
-                                <tr key={rIdx} className="hover:bg-slate-50 transition-colors">
+                                <tr key={rIdx} className="hover:bg-teal-950/40 transition-colors">
                                   {row.map((cell, cIdx) => (
                                     <td
                                       key={cIdx}
-                                      className={`py-2 px-3 whitespace-nowrap ${
+                                      className={`py-2 px-3.5 whitespace-nowrap ${
                                         typeof cell === 'number'
-                                          ? 'text-right font-mono tabular-nums'
+                                          ? 'text-right font-mono tabular-nums text-emerald-200'
                                           : 'text-left'
                                       }`}
                                     >
@@ -432,8 +444,8 @@ export default function LossAiChatSection({ defaultOpen = true }: LossAiChatSect
               {/* 検索中のスピナー表示 */}
               {isSending && (
                 <div className="flex justify-start">
-                  <div className="bg-white rounded-2xl rounded-tl-xs p-3.5 border border-slate-200 flex items-center gap-2 text-xs font-bold text-slate-600 shadow-2xs">
-                    <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+                  <div className="bg-[#0d1e26] rounded-2xl rounded-tl-xs p-3.5 border border-teal-800/50 flex items-center gap-2 text-xs font-bold text-teal-300 shadow-md">
+                    <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
                     <span>AIが担当店舗のデータを集計しています...</span>
                   </div>
                 </div>
@@ -455,18 +467,18 @@ export default function LossAiChatSection({ defaultOpen = true }: LossAiChatSect
               onChange={e => setInput(e.target.value)}
               placeholder="質問を入力（例: ロス率の良い順に店舗ランキングを作って / 先週の売上トップ20）"
               disabled={isSending}
-              className="flex-1 bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-50 shadow-2xs"
+              className="flex-1 bg-[#08151b] border border-teal-800/60 rounded-xl px-4 py-3 text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400 focus:ring-1 focus:ring-emerald-400 transition-colors shadow-inner disabled:opacity-50"
             />
             <button
               type="submit"
               disabled={isSending || !input.trim()}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-bold shadow-xs transition-colors flex-shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 px-5 py-3 bg-gradient-to-r from-teal-400 to-emerald-400 hover:from-teal-300 hover:to-emerald-300 disabled:opacity-40 disabled:hover:from-teal-400 text-slate-950 rounded-xl text-xs sm:text-sm font-extrabold shadow-[0_0_15px_rgba(52,211,153,0.35)] transition-all flex-shrink-0"
             >
               {isSending ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin text-slate-950" />
               ) : (
                 <>
-                  <Send className="w-4 h-4" />
+                  <Send className="w-4 h-4 text-slate-950" />
                   <span className="hidden sm:inline">送信</span>
                 </>
               )}
