@@ -254,6 +254,15 @@ export default function WasteCountPage() {
     setTargetDate(newDate);
   };
 
+  // 表示日を1日単位で前後に遷移（タイムゾーンによる日付ズレを防ぐためUTC年月日で計算）
+  const shiftDate = (offsetDays: number) => {
+    const [y, m, d] = targetDate.split('-').map(Number);
+    if (!y || !m || !d) return;
+    const next = new Date(Date.UTC(y, m - 1, d + offsetDays));
+    const nextStr = `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-${String(next.getUTCDate()).padStart(2, '0')}`;
+    handleDateChange(nextStr);
+  };
+
   useEffect(() => {
     // 日付変更時はプレビューやAI検出バッジ、保存スナップショットをクリア
     setImagePreview(null);
@@ -535,21 +544,41 @@ export default function WasteCountPage() {
   return (
     <div className="min-h-screen bg-gray-50 pb-24 -mx-4 -mt-4 sm:-mx-6 sm:-mt-6 lg:-mx-8 lg:-mt-8">
       {/* 画面ヘッダー */}
-      <div className="bg-white border-b px-4 py-3 shadow-sm sticky top-0 z-10 flex items-center justify-between">
-        <h1 className="text-lg sm:text-xl font-bold text-gray-800">ロスパン自動カウント</h1>
-        <div className="flex items-center gap-2">
+      <div className="bg-white border-b px-3 sm:px-4 py-3 shadow-sm sticky top-0 z-10 flex items-center justify-between gap-2">
+        <h1 className="text-base sm:text-xl font-bold text-gray-800 truncate">ロス数完売時間入力</h1>
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
           {isDirty && (
             <span className="text-[11px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-amber-600 animate-ping"></span>
               未保存
             </span>
           )}
-          <input
-            type="date"
-            value={targetDate}
-            onChange={e => handleDateChange(e.target.value)}
-            className="p-1.5 border rounded-lg text-sm bg-gray-50 font-bold focus:ring-2 focus:ring-emerald-500"
-          />
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => shiftDate(-1)}
+              className="h-9 w-8 sm:w-9 flex items-center justify-center rounded-lg border border-gray-300 bg-gray-50 hover:bg-gray-100 active:bg-gray-200 text-gray-700 font-bold text-base transition-colors"
+              title="前日へ"
+              aria-label="前日へ"
+            >
+              ＜
+            </button>
+            <input
+              type="date"
+              value={targetDate}
+              onChange={e => handleDateChange(e.target.value)}
+              className="p-1.5 border rounded-lg text-sm bg-gray-50 font-bold focus:ring-2 focus:ring-emerald-500"
+            />
+            <button
+              type="button"
+              onClick={() => shiftDate(1)}
+              className="h-9 w-8 sm:w-9 flex items-center justify-center rounded-lg border border-gray-300 bg-gray-50 hover:bg-gray-100 active:bg-gray-200 text-gray-700 font-bold text-base transition-colors"
+              title="翌日へ"
+              aria-label="翌日へ"
+            >
+              ＞
+            </button>
+          </div>
         </div>
       </div>
 
@@ -689,11 +718,11 @@ export default function WasteCountPage() {
                     )}
                   </div>
 
-                  {/* 右: 発注数 ＋ 納品差異バッジ ＋ 納品差異ステッパー［ー］［＋］ */}
+                  {/* 右: オーダー数 ＋ 納品差異バッジ ＋ 納品差異ステッパー［ー］［＋］ */}
                   <div className="flex items-center gap-1 flex-shrink-0">
-                    <span className="text-[10px] sm:text-xs font-semibold text-gray-500 whitespace-nowrap">
-                      発注
-                      <span className="text-xs sm:text-sm font-black text-gray-900 mx-0.5 tabular-nums">
+                    <span className="text-[10px] sm:text-xs font-semibold text-gray-500 whitespace-nowrap inline-flex items-baseline">
+                      オーダー
+                      <span className="text-lg sm:text-xl font-bold text-gray-900 mx-0.5 tabular-nums leading-none">
                         {record.orderQuantity}
                       </span>
                       個
@@ -763,7 +792,7 @@ export default function WasteCountPage() {
                     {/* ロス数: [ 0 ] 個 [ー] [＋] */}
                     <div className="flex items-center gap-0.5">
                       <span className="text-[10px] sm:text-xs font-bold text-gray-700 whitespace-nowrap">ロス:</span>
-                      <div className="flex items-center bg-gray-50 border border-gray-300 rounded-md px-1 h-7">
+                      <div className="flex items-center bg-gray-50 border border-gray-300 rounded-md px-1.5 h-8 sm:h-9">
                         <input
                           type="text"
                           inputMode="numeric"
@@ -773,21 +802,21 @@ export default function WasteCountPage() {
                             const val = e.target.value.replace(/[^0-9]/g, '');
                             handleRecordChange(idx, 'wasteCount', val === '' ? 0 : parseInt(val, 10));
                           }}
-                          className="w-5 sm:w-7 text-center text-sm sm:text-base font-black bg-transparent border-none p-0 focus:outline-none text-gray-900 tabular-nums"
+                          className="w-9 sm:w-11 text-center text-lg sm:text-xl font-black bg-transparent border-none p-0 focus:outline-none text-gray-900 tabular-nums leading-none"
                         />
-                        <span className="text-[9px] font-semibold text-gray-500 ml-0.2">個</span>
+                        <span className="text-[10px] sm:text-xs font-semibold text-gray-500 ml-0.5">個</span>
                       </div>
                       <div className="flex items-center gap-0.5">
                         <RepeatButton
                           onAction={() => handleRecordChange(idx, 'wasteCount', Math.max(0, record.wasteCount - 1))}
-                          className="h-7 w-6 sm:w-7 rounded-md bg-blue-100 hover:bg-blue-200 active:bg-blue-300 text-blue-900 font-black text-xs flex items-center justify-center border border-blue-300"
+                          className="h-8 sm:h-9 w-7 sm:w-8 rounded-md bg-blue-100 hover:bg-blue-200 active:bg-blue-300 text-blue-900 font-black text-sm flex items-center justify-center border border-blue-300"
                           ariaLabel="ロス数を1減らす"
                         >
                           ー
                         </RepeatButton>
                         <RepeatButton
                           onAction={() => handleRecordChange(idx, 'wasteCount', record.wasteCount + 1)}
-                          className="h-7 w-6 sm:w-7 rounded-md bg-blue-100 hover:bg-blue-200 active:bg-blue-300 text-blue-900 font-black text-xs flex items-center justify-center border border-blue-300"
+                          className="h-8 sm:h-9 w-7 sm:w-8 rounded-md bg-blue-100 hover:bg-blue-200 active:bg-blue-300 text-blue-900 font-black text-sm flex items-center justify-center border border-blue-300"
                           ariaLabel="ロス数を1増やす"
                         >
                           ＋

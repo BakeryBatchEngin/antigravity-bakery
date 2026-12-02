@@ -74,7 +74,7 @@ export default function NavigationHeader() {
             alt="Bakery Batch Engine" 
             className="h-14 sm:h-20 w-auto object-contain drop-shadow-sm rounded-lg"
           />
-          <span className={`text-xs font-bold mb-2 ${headerSubtitleClass}`}>Ver. 5.53AI</span>
+          <span className={`text-xs font-bold mb-2 ${headerSubtitleClass}`}>Ver. 5.54AI</span>
         </Link>
         
         {/* ユーザー情報＆ログアウト */}
@@ -216,9 +216,7 @@ export default function NavigationHeader() {
               <Link href="/store-manager/analytics" className={`font-bold flex-shrink-0 ${pathname === '/store-manager/analytics' ? 'text-emerald-600' : 'text-slate-500 hover:text-slate-800'}`}>📊 実績解析</Link>
               <Link href="/store-manager/profile" className={`font-bold flex-shrink-0 ${pathname === '/store-manager/profile' ? 'text-emerald-600' : 'text-slate-500 hover:text-slate-800'}`}>🏪 店舗基礎データ</Link>
               <Link href="/store-manager/products" className={`font-bold flex-shrink-0 ${pathname === '/store-manager/products' ? 'text-emerald-600' : 'text-slate-500 hover:text-slate-800'}`}>🏷️ 販売商品マスタ</Link>
-              {(role === 'company_loss_manager' || role === 'area_loss_manager') && (
-                <Link href="/store-manager/ai-assistant" className={`font-bold flex-shrink-0 px-3 py-1 rounded-md border ${pathname === '/store-manager/ai-assistant' ? 'text-emerald-700 bg-emerald-100 border-emerald-300' : 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100'}`}>🤖 AI BAKERYENGINE</Link>
-              )}
+              <Link href="/" className={`font-bold flex-shrink-0 px-3 py-1 rounded-md border ${pathname === '/' ? 'text-emerald-700 bg-emerald-100 border-emerald-300' : 'text-slate-700 bg-white border-slate-300 hover:bg-slate-50'}`}>🏠 HOME</Link>
             </>
           )}
         </div>
