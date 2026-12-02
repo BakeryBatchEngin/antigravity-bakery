@@ -36,6 +36,7 @@ export class PgCompatibleDb {
     }
 
     const client = await getPool().connect();
+    let releaseWithError = false;
     try {
       const tenantIdStr = this.userContext.tenant_id != null ? String(this.userContext.tenant_id).replace(/'/g, "''") : '';
       const roleStr = (this.userContext.role || '').replace(/'/g, "''");
@@ -56,10 +57,16 @@ export class PgCompatibleDb {
       await client.query('COMMIT');
       return res;
     } catch (e) {
-      await client.query('ROLLBACK');
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackErr) {
+        // ROLLBACK自体も失敗した場合（通信断・タイムアウト等）は壊れた接続をプールに戻さず破棄する
+        releaseWithError = true;
+        console.error('DB ROLLBACK failed in executeWithContext (connection will be destroyed):', rollbackErr);
+      }
       throw e;
     } finally {
-      client.release();
+      client.release(releaseWithError);
     }
   }
   
@@ -100,6 +107,7 @@ export class PgCompatibleDb {
   // トランザクションを実行するメソッド（userContextがある場合は自動でRLSセッションを保持）
   async transaction(callback: (txDb: { get: Function, all: Function, run: Function }) => Promise<any>) {
     const client = await getPool().connect();
+    let releaseWithError = false;
     try {
       if (this.userContext) {
         const tenantIdStr = this.userContext.tenant_id != null ? String(this.userContext.tenant_id).replace(/'/g, "''") : '';
@@ -142,10 +150,16 @@ export class PgCompatibleDb {
       await client.query('COMMIT');
       return result;
     } catch (e) {
-      await client.query('ROLLBACK');
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackErr) {
+        // ROLLBACK自体も失敗した場合（通信断・タイムアウト等）は壊れた接続をプールに戻さず破棄する
+        releaseWithError = true;
+        console.error('DB ROLLBACK failed in transaction (connection will be destroyed):', rollbackErr);
+      }
       throw e;
     } finally {
-      client.release();
+      client.release(releaseWithError);
     }
   }
 
@@ -158,6 +172,7 @@ export class PgCompatibleDb {
     tenantId?: number | null
   ) {
     const client = await getPool().connect();
+    let releaseWithError = false;
     try {
       // テナントIDの決定（引数 > インスタンスのuserContext > storeIdからの解決）
       let effectiveTenantId = tenantId !== undefined ? tenantId : (this.userContext?.tenant_id ?? null);
@@ -204,10 +219,16 @@ export class PgCompatibleDb {
       await client.query('COMMIT');
       return result;
     } catch (e) {
-      await client.query('ROLLBACK');
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackErr) {
+        // ROLLBACK自体も失敗した場合（通信断・タイムアウト等）は壊れた接続をプールに戻さず破棄する
+        releaseWithError = true;
+        console.error('DB ROLLBACK failed in transactionWithUser (connection will be destroyed):', rollbackErr);
+      }
       throw e;
     } finally {
-      client.release();
+      client.release(releaseWithError);
     }
   }
 

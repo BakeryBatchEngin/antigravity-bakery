@@ -20,6 +20,7 @@ export async function runReadOnlyQuery(
   userContext: ReadOnlyUserContext
 ): Promise<{ columns: string[]; rows: any[] }> {
   const client = await getPool().connect();
+  let releaseWithError = false;
   try {
     const tenantIdStr = userContext.tenant_id != null ? String(Number(userContext.tenant_id)) : '';
     const userIdStr = userContext.id != null ? String(Number(userContext.id)) : '';
@@ -79,9 +80,11 @@ export async function runReadOnlyQuery(
   } finally {
     try {
       await client.query('ROLLBACK');
-    } catch {
-      // タイムアウト等で既にアボートしている場合のエラーを無視
+    } catch (rollbackErr) {
+      // ROLLBACK自体も失敗した場合（通信断・タイムアウト等）は壊れた接続をプールに戻さず破棄する
+      releaseWithError = true;
+      console.error('ReadOnly DB ROLLBACK failed (connection will be destroyed):', rollbackErr);
     }
-    client.release();
+    client.release(releaseWithError);
   }
 }
