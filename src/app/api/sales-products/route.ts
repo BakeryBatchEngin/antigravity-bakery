@@ -3,6 +3,7 @@ import { getDb } from '@/lib/db';
 import { getSessionUser } from '@/lib/session';
 import { resolveLossStoreId } from '@/lib/lossStore';
 import { cleanTrimming } from '@/lib/productNormalizer';
+import { normalizeCostPrice } from '@/lib/productCategories';
 
 // ログインユーザーの tenant_id を確実に解決するヘルパー
 async function resolveTenantId(db: any, user: any): Promise<number | null> {
@@ -42,13 +43,22 @@ export async function GET() {
       return NextResponse.json({ error: '所属企業が特定できません。' }, { status: 400 });
     }
 
-    const products = await db.all(
-      `SELECT id, tenant_id, product_code, product_name, retail_price, category, characteristics, alias_1, alias_2, alias_3, created_at, updated_at
+    const rawProducts = await db.all(
+      `SELECT id, tenant_id, product_code, product_name, retail_price, cost_price, category, sub_category, characteristics, alias_1, alias_2, alias_3, created_at, updated_at
        FROM store_products
        WHERE tenant_id = ?
        ORDER BY product_code ASC`,
       [tenantId]
     );
+
+    // PostgreSQLのNUMERIC型(cost_price)は文字列で返るため数値へ正規化して返却
+    const products = (rawProducts || []).map((p: any) => ({
+      ...p,
+      retail_price: Number(p.retail_price ?? 0),
+      cost_price: normalizeCostPrice(p.cost_price),
+      category: p.category || '',
+      sub_category: p.sub_category || '',
+    }));
 
     return NextResponse.json({ products });
   } catch (err: any) {
@@ -103,7 +113,9 @@ export async function POST(req: Request) {
     const productCode = cleanTrimming(body.product_code);
     const productName = cleanTrimming(body.product_name);
     const retailPrice = Math.max(0, Math.round(Number(body.retail_price) || 0));
+    const costPrice = normalizeCostPrice(body.cost_price);
     const category = cleanTrimming(body.category);
+    const subCategory = cleanTrimming(body.sub_category);
     const characteristics = cleanTrimming(body.characteristics);
     const alias1 = cleanTrimming(body.alias_1);
     const alias2 = cleanTrimming(body.alias_2);
@@ -151,9 +163,9 @@ export async function POST(req: Request) {
 
       await db.run(
         `UPDATE store_products
-         SET product_code = ?, product_name = ?, retail_price = ?, category = ?, characteristics = ?, alias_1 = ?, alias_2 = ?, alias_3 = ?, updated_at = CURRENT_TIMESTAMP
+         SET product_code = ?, product_name = ?, retail_price = ?, cost_price = ?, category = ?, sub_category = ?, characteristics = ?, alias_1 = ?, alias_2 = ?, alias_3 = ?, updated_at = CURRENT_TIMESTAMP
          WHERE id = ? AND tenant_id = ?`,
-        [productCode, productName, retailPrice, category, characteristics, alias1, alias2, alias3, id, tenantId]
+        [productCode, productName, retailPrice, costPrice, category, subCategory, characteristics, alias1, alias2, alias3, id, tenantId]
       );
 
       // 商品コードまたは商品名が変わった場合、自社店舗のオーダー・ロス記録も同期しておく
@@ -194,9 +206,9 @@ export async function POST(req: Request) {
       }
 
       await db.run(
-        `INSERT INTO store_products (tenant_id, product_code, product_name, retail_price, category, characteristics, alias_1, alias_2, alias_3)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [tenantId, productCode, productName, retailPrice, category, characteristics, alias1, alias2, alias3]
+        `INSERT INTO store_products (tenant_id, product_code, product_name, retail_price, cost_price, category, sub_category, characteristics, alias_1, alias_2, alias_3)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [tenantId, productCode, productName, retailPrice, costPrice, category, subCategory, characteristics, alias1, alias2, alias3]
       );
     }
 

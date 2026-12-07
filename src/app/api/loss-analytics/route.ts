@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { getSessionUser } from '@/lib/session';
 import { resolveLossStoreId, STORE_SWITCHABLE_ROLES } from '@/lib/lossStore';
+import { normalizeCostPrice } from '@/lib/productCategories';
 import {
   getWeekRange,
   getWeekInfoFromDate,
@@ -60,11 +61,11 @@ async function buildDailyAnalytics(db: any, storeId: number, targetDate: string,
   const closeMins = timeToMinutes(todayHours.close) ?? 20 * 60;
   const totalOpenMinutes = Math.max(60, closeMins - openMins);
 
-  // 2. 販売商品マスタ
+  // 2. 販売商品マスタ（原価・2階層カテゴリー含む）
   const masterMap = new Map<string, any>();
   if (tenantId) {
     const masterRows = await db.all(
-      `SELECT product_code, product_name, retail_price, category, characteristics
+      `SELECT product_code, product_name, retail_price, cost_price, category, sub_category, characteristics
        FROM store_products
        WHERE tenant_id = ?`,
       [tenantId]
@@ -109,6 +110,9 @@ async function buildDailyAnalytics(db: any, storeId: number, targetDate: string,
   let totalSoldAmount = 0;
   let totalWasteAmount = 0;
   let totalSampleAmount = 0;
+  let totalWasteCostRaw = 0;
+  let totalSampleCostRaw = 0;
+  let unregisteredCostCount = 0;
 
   for (const code of Array.from(allCodes).sort()) {
     const master = masterMap.get(code);
@@ -116,7 +120,14 @@ async function buildDailyAnalytics(db: any, storeId: number, targetDate: string,
     const waste = wasteMap.get(code);
 
     const productName = master?.product_name || order?.product_name || waste?.product_name || '（名称不明）';
+    const category = (master?.category || '').trim();
+    const subCategory = (master?.sub_category || '').trim();
     const price = Number(master?.retail_price ?? 0);
+    const costPrice = normalizeCostPrice(master?.cost_price);
+    if (costPrice <= 0) {
+      unregisteredCostCount++;
+    }
+
     const orderQty = Number(order?.order_quantity ?? waste?.order_quantity ?? 0);
     const orderAmount = orderQty * price;
 
@@ -126,9 +137,13 @@ async function buildDailyAnalytics(db: any, storeId: number, targetDate: string,
 
     const wasteCount = Number(waste?.waste_count ?? 0);
     const wasteAmount = wasteCount * price;
+    const wasteCostRaw = wasteCount * costPrice;
+    const wasteCost = Math.round(wasteCostRaw);
 
     const sampleCount = Number(waste?.sample_count ?? 0);
     const sampleAmount = sampleCount * price;
+    const sampleCostRaw = sampleCount * costPrice;
+    const sampleCost = Math.round(sampleCostRaw);
 
     // ロス入力前（未登録日）は、販売数および販売金額を 0 にする
     const soldQty = isWasteRecorded ? actualDeliveryQty - wasteCount - sampleCount : 0;
@@ -161,7 +176,10 @@ async function buildDailyAnalytics(db: any, storeId: number, targetDate: string,
     rows.push({
       productCode: code,
       productName,
+      category,
+      subCategory,
       price,
+      costPrice,
       orderQty,
       orderAmount,
       deliveryDiff,
@@ -171,8 +189,10 @@ async function buildDailyAnalytics(db: any, storeId: number, targetDate: string,
       soldAmount,
       wasteCount,
       wasteAmount,
+      wasteCost,
       sampleCount,
       sampleAmount,
+      sampleCost,
       soldOutTime,
       soldOutPercent,
       soldOutStatus,
@@ -184,10 +204,17 @@ async function buildDailyAnalytics(db: any, storeId: number, targetDate: string,
     totalSoldAmount += soldAmount;
     totalWasteAmount += wasteAmount;
     totalSampleAmount += sampleAmount;
+    totalWasteCostRaw += wasteCostRaw;
+    totalSampleCostRaw += sampleCostRaw;
   }
 
+  // 原価合計は小数で厳密合算した後に円単位（整数）へ四捨五入
+  const totalWasteCost = Math.round(totalWasteCostRaw);
+  const totalSampleCost = Math.round(totalSampleCostRaw);
   const wasteRate = totalSoldAmount > 0 ? totalWasteAmount / totalSoldAmount : 0;
+  const wasteCostRate = totalSoldAmount > 0 ? totalWasteCost / totalSoldAmount : 0;
   const sampleRate = totalSoldAmount > 0 ? totalSampleAmount / totalSoldAmount : 0;
+  const sampleCostRate = totalSoldAmount > 0 ? totalSampleCost / totalSoldAmount : 0;
 
   const savedAiAnalysis = await db.get(
     'SELECT ai_comment, updated_at FROM daily_loss_ai_analyses WHERE store_id = ? AND target_date = ?',
@@ -214,8 +241,13 @@ async function buildDailyAnalytics(db: any, storeId: number, targetDate: string,
       deliveryAmount: totalDeliveryAmount,
       wasteAmount: totalWasteAmount,
       wasteRate,
+      wasteCost: totalWasteCost,
+      wasteCostRate,
       sampleAmount: totalSampleAmount,
       sampleRate,
+      sampleCost: totalSampleCost,
+      sampleCostRate,
+      unregisteredCostCount,
     },
     rows,
     aiComment: savedAiAnalysis?.ai_comment || null,
@@ -310,9 +342,9 @@ async function buildPeriodAnalytics(
   stores.forEach(s => storeMap.set(s.id, s));
   const placeholders = storeIds.map(() => '?').join(',');
 
-  // 3. 販売商品マスタの取得
+  // 3. 販売商品マスタの取得（原価・2階層カテゴリー含む）
   const masterRows = await db.all(
-    `SELECT product_code, product_name, retail_price, category, characteristics
+    `SELECT product_code, product_name, retail_price, cost_price, category, sub_category, characteristics
      FROM store_products
      WHERE tenant_id = ?`,
     [tenantId]
@@ -325,7 +357,9 @@ async function buildPeriodAnalytics(
       code: m.product_code,
       name: m.product_name,
       price: Number(m.retail_price ?? 0),
+      costPrice: normalizeCostPrice(m.cost_price),
       category: cat,
+      subCategory: (m.sub_category || '').trim(),
     });
     categorySet.add(cat);
   }
@@ -354,6 +388,7 @@ async function buildPeriodAnalytics(
     productName: string;
     category: string;
     price: number;
+    costPrice: number;
     orderQty: number;
     deliveryDiff: number;
     wasteCount: number;
@@ -363,7 +398,9 @@ async function buildPeriodAnalytics(
     orderAmount: number;
     deliveryAmount: number;
     wasteAmount: number;
+    wasteCostRaw: number;
     sampleAmount: number;
+    sampleCostRaw: number;
     soldOutTime?: string;
   }
 
@@ -381,6 +418,7 @@ async function buildPeriodAnalytics(
     const cat = master?.category || '未分類';
     categorySet.add(cat);
     const price = master?.price ?? 0;
+    const costPrice = master?.costPrice ?? 0;
     const orderQty = Number(o.quantity ?? 0);
 
     // ロス未入力の日（当日営業中や未来日）は販売数・販売金額を 0 にする
@@ -395,6 +433,7 @@ async function buildPeriodAnalytics(
       productName: master?.name || o.product_name || '（名称不明）',
       category: cat,
       price,
+      costPrice,
       orderQty,
       deliveryDiff: 0,
       wasteCount: 0,
@@ -404,7 +443,9 @@ async function buildPeriodAnalytics(
       orderAmount: orderQty * price,
       deliveryAmount: orderQty * price,
       wasteAmount: 0,
+      wasteCostRaw: 0,
       sampleAmount: 0,
+      sampleCostRaw: 0,
     });
   }
 
@@ -414,6 +455,7 @@ async function buildPeriodAnalytics(
     const cat = master?.category || '未分類';
     categorySet.add(cat);
     const price = master?.price ?? 0;
+    const costPrice = master?.costPrice ?? 0;
 
     const existing = mergedMap.get(key);
     // 日次画面と集計基準を完全統一：正統な販売オーダー表の数値を最優先し、存在しない場合のみロス記録側の発注数を採用
@@ -431,6 +473,7 @@ async function buildPeriodAnalytics(
       productName: master?.name || existing?.productName || w.product_name || '（名称不明）',
       category: cat,
       price,
+      costPrice,
       orderQty,
       deliveryDiff,
       wasteCount,
@@ -440,7 +483,9 @@ async function buildPeriodAnalytics(
       orderAmount: orderQty * price,
       deliveryAmount: actualDeliveryQty * price,
       wasteAmount: wasteCount * price,
+      wasteCostRaw: wasteCount * costPrice,
       sampleAmount: sampleCount * price,
+      sampleCostRaw: sampleCount * costPrice,
       soldOutTime: w.sold_out_time ? String(w.sold_out_time).trim() : undefined,
     };
     mergedMap.set(key, item);
@@ -455,24 +500,36 @@ async function buildPeriodAnalytics(
   });
 
   // 6. 各セグメントの集計
-  interface SegmentMetric {
+  interface SegmentMetricInternal {
     soldAmount: number;
     orderAmount: number;
     deliveryAmount: number;
     wasteAmount: number;
     wasteRate: number;
+    wasteCostRaw: number;
+    wasteCost: number;
+    wasteCostRate: number;
     sampleAmount: number;
     sampleRate: number;
+    sampleCostRaw: number;
+    sampleCost: number;
+    sampleCostRate: number;
   }
 
-  const segmentMetrics: SegmentMetric[] = segments.map(() => ({
+  const segmentMetrics: SegmentMetricInternal[] = segments.map(() => ({
     soldAmount: 0,
     orderAmount: 0,
     deliveryAmount: 0,
     wasteAmount: 0,
     wasteRate: 0,
+    wasteCostRaw: 0,
+    wasteCost: 0,
+    wasteCostRate: 0,
     sampleAmount: 0,
     sampleRate: 0,
+    sampleCostRaw: 0,
+    sampleCost: 0,
+    sampleCostRate: 0,
   }));
 
   // カテゴリー別のセグメント集計用
@@ -500,10 +557,12 @@ async function buildPeriodAnalytics(
     productCode: string;
     productName: string;
     category: string;
+    costPrice: number;
     soldQty: number;
     soldAmount: number;
     wasteCount: number;
     wasteAmount: number;
+    wasteCostRaw: number;
   }
   const productAggMap = new Map<string, ProductAgg>();
 
@@ -516,7 +575,9 @@ async function buildPeriodAnalytics(
       sm.orderAmount += item.orderAmount;
       sm.deliveryAmount += item.deliveryAmount;
       sm.wasteAmount += item.wasteAmount;
+      sm.wasteCostRaw += item.wasteCostRaw;
       sm.sampleAmount += item.sampleAmount;
+      sm.sampleCostRaw += item.sampleCostRaw;
 
       // カテゴリー
       const catData = categoryBreakdownMap.get(item.category);
@@ -536,10 +597,12 @@ async function buildPeriodAnalytics(
         productCode: item.productCode,
         productName: item.productName,
         category: item.category,
+        costPrice: item.costPrice,
         soldQty: 0,
         soldAmount: 0,
         wasteCount: 0,
         wasteAmount: 0,
+        wasteCostRaw: 0,
       };
       productAggMap.set(item.productCode, pAgg);
     }
@@ -547,12 +610,17 @@ async function buildPeriodAnalytics(
     pAgg.soldAmount += item.soldAmount;
     pAgg.wasteCount += item.wasteCount;
     pAgg.wasteAmount += item.wasteAmount;
+    pAgg.wasteCostRaw += item.wasteCostRaw;
   }
 
-  // セグメントごとの比率計算
+  // セグメントごとの原価丸め＆比率計算
   segmentMetrics.forEach(sm => {
+    sm.wasteCost = Math.round(sm.wasteCostRaw);
+    sm.sampleCost = Math.round(sm.sampleCostRaw);
     sm.wasteRate = sm.soldAmount > 0 ? sm.wasteAmount / sm.soldAmount : 0;
+    sm.wasteCostRate = sm.soldAmount > 0 ? sm.wasteCost / sm.soldAmount : 0;
     sm.sampleRate = sm.soldAmount > 0 ? sm.sampleAmount / sm.soldAmount : 0;
+    sm.sampleCostRate = sm.soldAmount > 0 ? sm.sampleCost / sm.soldAmount : 0;
   });
 
   // カテゴリーごとの比率計算
@@ -568,14 +636,25 @@ async function buildPeriodAnalytics(
   let totalOrderAmount = 0;
   let totalDeliveryAmount = 0;
   let totalWasteAmount = 0;
+  let totalWasteCostRaw = 0;
   let totalSampleAmount = 0;
+  let totalSampleCostRaw = 0;
   segmentMetrics.forEach(sm => {
     totalSoldAmount += sm.soldAmount;
     totalOrderAmount += sm.orderAmount;
     totalDeliveryAmount += sm.deliveryAmount;
     totalWasteAmount += sm.wasteAmount;
+    totalWasteCostRaw += sm.wasteCostRaw;
     totalSampleAmount += sm.sampleAmount;
+    totalSampleCostRaw += sm.sampleCostRaw;
   });
+
+  const totalWasteCost = Math.round(totalWasteCostRaw);
+  const totalSampleCost = Math.round(totalSampleCostRaw);
+
+  // 期間内に登場した全ユニーク商品のうち、原価未登録（0円）の品目数
+  const productAggList = Array.from(productAggMap.values());
+  const unregisteredCostCount = productAggList.filter(p => p.costPrice <= 0).length;
 
   const summary = {
     soldAmount: totalSoldAmount,
@@ -583,12 +662,16 @@ async function buildPeriodAnalytics(
     deliveryAmount: totalDeliveryAmount,
     wasteAmount: totalWasteAmount,
     wasteRate: totalSoldAmount > 0 ? totalWasteAmount / totalSoldAmount : 0,
+    wasteCost: totalWasteCost,
+    wasteCostRate: totalSoldAmount > 0 ? totalWasteCost / totalSoldAmount : 0,
     sampleAmount: totalSampleAmount,
     sampleRate: totalSoldAmount > 0 ? totalSampleAmount / totalSoldAmount : 0,
+    sampleCost: totalSampleCost,
+    sampleCostRate: totalSoldAmount > 0 ? totalSampleCost / totalSoldAmount : 0,
+    unregisteredCostCount,
   };
 
   // 7. ランキング生成
-  const productAggList = Array.from(productAggMap.values());
 
   // 売上TOP5
   const topSales = [...productAggList]
@@ -604,7 +687,7 @@ async function buildPeriodAnalytics(
       soldAmount: p.soldAmount,
     }));
 
-  // ロス額ワーストTOP5
+  // ロス額ワーストTOP5（売価ベース順・ロス原価を併記）
   const topWaste = [...productAggList]
     .filter(p => p.wasteAmount > 0)
     .sort((a, b) => b.wasteAmount - a.wasteAmount)
@@ -614,8 +697,27 @@ async function buildPeriodAnalytics(
       productCode: p.productCode,
       productName: p.productName,
       category: p.category,
+      costPrice: p.costPrice,
       wasteCount: p.wasteCount,
       wasteAmount: p.wasteAmount,
+      wasteCost: Math.round(p.wasteCostRaw),
+      wasteRate: p.soldAmount > 0 ? p.wasteAmount / p.soldAmount : 1,
+    }));
+
+  // ロス原価ワーストTOP5（原価ベース順・売価ロスを併記）
+  const topWasteByCost = [...productAggList]
+    .filter(p => Math.round(p.wasteCostRaw) > 0)
+    .sort((a, b) => b.wasteCostRaw - a.wasteCostRaw || b.wasteAmount - a.wasteAmount)
+    .slice(0, 5)
+    .map((p, idx) => ({
+      rank: idx + 1,
+      productCode: p.productCode,
+      productName: p.productName,
+      category: p.category,
+      costPrice: p.costPrice,
+      wasteCount: p.wasteCount,
+      wasteAmount: p.wasteAmount,
+      wasteCost: Math.round(p.wasteCostRaw),
       wasteRate: p.soldAmount > 0 ? p.wasteAmount / p.soldAmount : 1,
     }));
 
@@ -702,17 +804,31 @@ async function buildPeriodAnalytics(
       const hasRecordedData = seg.dates.some(d => {
         return stores.some(s => recordedStoreDays.has(`${s.id}__${d}`));
       });
+      const sm = segmentMetrics[idx];
       return {
         key: seg.key,
         label: seg.label,
         shortLabel: seg.shortLabel,
         hasRecordedData,
-        metrics: segmentMetrics[idx],
+        metrics: {
+          soldAmount: sm.soldAmount,
+          orderAmount: sm.orderAmount,
+          deliveryAmount: sm.deliveryAmount,
+          wasteAmount: sm.wasteAmount,
+          wasteRate: sm.wasteRate,
+          wasteCost: sm.wasteCost,
+          wasteCostRate: sm.wasteCostRate,
+          sampleAmount: sm.sampleAmount,
+          sampleRate: sm.sampleRate,
+          sampleCost: sm.sampleCost,
+          sampleCostRate: sm.sampleCostRate,
+        },
       };
     }),
     rankings: {
       topSales,
       topWaste,
+      topWasteByCost,
       topEarlySoldOut,
     },
     categoryBreakdown,
@@ -903,17 +1019,25 @@ export async function POST(req: Request) {
       .filter((r: any) => r.soldOutStatus === 'early')
       .map((r: any) => `${r.productName}（完売:${r.soldOutTime}、販売数:${r.soldQty}個）`);
 
-    // ロスが多い商品
+    // ロスが多い商品（売価ロスとロス原価の両方を渡す）
     const highWasteItems = [...data.rows]
       .filter((r: any) => r.wasteCount > 0)
       .sort((a: any, b: any) => b.wasteAmount - a.wasteAmount)
       .slice(0, 5)
-      .map((r: any) => `${r.productName}（ロス:${r.wasteCount}個 / ${r.wasteAmount.toLocaleString()}円）`);
+      .map((r: any) => {
+        const costInfo = r.costPrice > 0 ? ` / ロス原価:${r.wasteCost.toLocaleString()}円` : ' / 原価未登録';
+        return `${r.productName}（ロス:${r.wasteCount}個 / 売価:${r.wasteAmount.toLocaleString()}円${costInfo}）`;
+      });
 
     // 店長コメントがある商品
     const commentedItems = data.rows
       .filter((r: any) => r.comment)
       .map((r: any) => `${r.productName}: 「${r.comment}」`);
+
+    const costUnregisteredNote =
+      data.summary.unregisteredCostCount > 0
+        ? `\n- ※補足: 取扱商品のうち ${data.summary.unregisteredCostCount}品目は原価未登録（0円扱い）のため、原価系指標は登録済み商品の集計値です。`
+        : '';
 
     // Geminiへのプロンプト作成
     const prompt = `あなたは全国のベーカリーのロス削減と売上最大化を支援するシニアベーカリー経営コンサルタントです。
@@ -928,8 +1052,10 @@ export async function POST(req: Request) {
 - 販売総額: ¥${data.summary.soldAmount.toLocaleString()}
 - 発注総額: ¥${data.summary.orderAmount.toLocaleString()}
 - 納品総額: ¥${data.summary.deliveryAmount.toLocaleString()}
-- ロス総額: ¥${data.summary.wasteAmount.toLocaleString()}（ロス率: ${(data.summary.wasteRate * 100).toFixed(2)}%）
-- 試食総額: ¥${data.summary.sampleAmount.toLocaleString()}（試食率: ${(data.summary.sampleRate * 100).toFixed(2)}%）
+- ロス総額（売価ベース）: ¥${data.summary.wasteAmount.toLocaleString()}（ロス率: ${(data.summary.wasteRate * 100).toFixed(2)}%）
+- ロス原価総額（原価ベース）: ¥${data.summary.wasteCost.toLocaleString()}（対売上ロス原価率: ${(data.summary.wasteCostRate * 100).toFixed(2)}%）
+- 試食総額（売価ベース）: ¥${data.summary.sampleAmount.toLocaleString()}（試食率: ${(data.summary.sampleRate * 100).toFixed(2)}%）
+- 試食原価総額（原価ベース）: ¥${data.summary.sampleCost.toLocaleString()}${costUnregisteredNote}
 
 【注目の個別商品動向】
 - 早期完売商品（早い時間に売り切れて機会損失が出ている可能性）:
@@ -940,8 +1066,8 @@ export async function POST(req: Request) {
   ${commentedItems.length > 0 ? commentedItems.join('\n  ') : '特になし'}
 
 【回答の要件】
-- 冒頭に本日の総括（よく売れた点やロスの抑制度合など）。
-- 立地条件や営業時間をふまえた、早期完売商品への増量提案や、ロス品目の調整アドバイス。
+- 冒頭に本日の総括（よく売れた点や売価・原価両面からのロスの抑制度合など）。
+- 立地条件や営業時間をふまえた、早期完売商品への増量提案や、原価負担も含めたロス品目の調整アドバイス。
 - 試食の活用状況や店長コメントへの具体的なフォロー。
 - 丁寧で温かみがあり、現場が前向きに明日活かせるアドバイスにしてください。`;
 

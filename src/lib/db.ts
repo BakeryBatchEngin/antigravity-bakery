@@ -540,7 +540,9 @@ export async function initDb() {
       product_code TEXT NOT NULL,
       product_name TEXT NOT NULL,
       retail_price INTEGER DEFAULT 0,
+      cost_price NUMERIC(10, 2) DEFAULT 0,
       category TEXT DEFAULT '',
+      sub_category TEXT DEFAULT '',
       characteristics TEXT DEFAULT '',
       alias_1 TEXT DEFAULT '',
       alias_2 TEXT DEFAULT '',
@@ -550,6 +552,31 @@ export async function initDb() {
       UNIQUE (tenant_id, product_code),
       UNIQUE (tenant_id, product_name)
     );
+  `);
+
+  // 販売商品マスタに「中カテゴリー（生地の種類）」と「商品原価」を安全追加（既存テーブル同期用）
+  try {
+    await database.exec(`ALTER TABLE store_products ADD COLUMN IF NOT EXISTS sub_category TEXT DEFAULT '';`);
+    await database.exec(`ALTER TABLE store_products ADD COLUMN IF NOT EXISTS cost_price NUMERIC(10, 2) DEFAULT 0;`);
+  } catch (e) {
+    // カラムが既に存在する場合などは無視
+  }
+
+  // 企業ごとの2階層カテゴリー定義テーブル
+  await database.exec(`
+    CREATE TABLE IF NOT EXISTS store_product_categories (
+      id SERIAL PRIMARY KEY,
+      tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+      major_category TEXT NOT NULL,
+      sub_category TEXT NOT NULL,
+      major_sort_order INTEGER NOT NULL DEFAULT 0,
+      sub_sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (tenant_id, major_category, sub_category)
+    );
+    CREATE INDEX IF NOT EXISTS idx_store_product_categories_tenant_order
+      ON store_product_categories(tenant_id, major_sort_order, sub_sort_order);
   `);
 
   await database.exec(`

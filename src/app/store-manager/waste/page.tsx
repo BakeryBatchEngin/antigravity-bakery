@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Camera, Save, Loader2, AlertCircle, MessageSquare, X, PlusCircle, RefreshCw, Sparkles } from 'lucide-react';
+import { getCategoryStyle, createCategoryComparator } from '@/lib/productCategories';
 
 interface Product {
   product_code: string;
@@ -17,7 +18,8 @@ interface WasteRecord {
   comment?: string;
   deliveryDiff?: number; // 納品差異（発注数との差分。例: -20）
   sampleCount?: number; // 試食で使用した数
-  category?: string; // 商品カテゴリー
+  category?: string; // 大カテゴリー
+  subCategory?: string; // 中カテゴリー（生地の種類）
 }
 
 interface AiDetectedItem {
@@ -34,72 +36,6 @@ interface RepeatButtonProps {
   disabled?: boolean;
   ariaLabel?: string;
 }
-
-
-// カテゴリーごとの自動配色パレット（背景・枠線・バッジ）
-interface CategoryColorStyle {
-  cardBg: string;
-  cardBorder: string;
-  badgeBg: string;
-}
-
-// 自由入力や新設カテゴリー用パレット
-const DYNAMIC_PALETTES: CategoryColorStyle[] = [
-  { cardBg: 'bg-amber-50/75', cardBorder: 'border-amber-200 hover:border-amber-400', badgeBg: 'bg-amber-200/80 text-amber-900 border-amber-300' },
-  { cardBg: 'bg-yellow-50/75', cardBorder: 'border-yellow-200 hover:border-yellow-400', badgeBg: 'bg-yellow-200/80 text-yellow-900 border-yellow-300' },
-  { cardBg: 'bg-emerald-50/70', cardBorder: 'border-emerald-200 hover:border-emerald-400', badgeBg: 'bg-emerald-200/80 text-emerald-900 border-emerald-300' },
-  { cardBg: 'bg-rose-50/70', cardBorder: 'border-rose-200 hover:border-rose-400', badgeBg: 'bg-rose-200/80 text-rose-900 border-rose-300' },
-  { cardBg: 'bg-sky-50/70', cardBorder: 'border-sky-200 hover:border-sky-400', badgeBg: 'bg-sky-200/80 text-sky-900 border-sky-300' },
-  { cardBg: 'bg-orange-50/70', cardBorder: 'border-orange-200 hover:border-orange-400', badgeBg: 'bg-orange-200/80 text-orange-900 border-orange-300' },
-  { cardBg: 'bg-purple-50/70', cardBorder: 'border-purple-200 hover:border-purple-400', badgeBg: 'bg-purple-200/80 text-purple-900 border-purple-300' },
-  { cardBg: 'bg-teal-50/70', cardBorder: 'border-teal-200 hover:border-teal-400', badgeBg: 'bg-teal-200/80 text-teal-900 border-teal-300' },
-  { cardBg: 'bg-lime-50/70', cardBorder: 'border-lime-200 hover:border-lime-400', badgeBg: 'bg-lime-200/80 text-lime-900 border-lime-300' },
-  { cardBg: 'bg-indigo-50/70', cardBorder: 'border-indigo-200 hover:border-indigo-400', badgeBg: 'bg-indigo-200/80 text-indigo-900 border-indigo-300' },
-];
-
-function getCategoryStyle(category?: string, productCode?: string): CategoryColorStyle {
-  const cat = String(category || '').trim();
-  const code = String(productCode || '').trim().toUpperCase();
-
-  // 1. カテゴリー名、または商品コードの頭2文字から主要プリセットを判定
-  if (cat.includes('ハード') || code.startsWith('OH')) {
-    return DYNAMIC_PALETTES[0]; // アンバー（小麦色）
-  }
-  if (cat.includes('ヴィエノ') || code.startsWith('OV')) {
-    return DYNAMIC_PALETTES[1]; // イエロー（バター・クロワッサン）
-  }
-  if (cat.includes('サンド') || code.startsWith('OS')) {
-    return DYNAMIC_PALETTES[2]; // エメラルド（新鮮なグリーン）
-  }
-  if (cat.includes('菓子パン') || cat.includes('焼き菓子') || code.startsWith('OP')) {
-    return DYNAMIC_PALETTES[3]; // ローズ・ピンク（スイーツ）
-  }
-  if (cat.includes('食パン')) {
-    return DYNAMIC_PALETTES[4]; // スカイ（清潔な青）
-  }
-  if (cat.includes('惣菜') || cat.includes('調理')) {
-    return DYNAMIC_PALETTES[5]; // オレンジ（具材）
-  }
-
-  // 2. その他のカテゴリー文字列があればハッシュで自動決定（常に同じ色に決定）
-  if (cat) {
-    let hash = 0;
-    for (let i = 0; i < cat.length; i++) {
-      hash = (hash << 5) - hash + cat.charCodeAt(i);
-      hash |= 0;
-    }
-    const idx = Math.abs(hash) % DYNAMIC_PALETTES.length;
-    return DYNAMIC_PALETTES[idx];
-  }
-
-  // 3. カテゴリー未設定
-  return {
-    cardBg: 'bg-white',
-    cardBorder: 'border-gray-200 hover:border-gray-300',
-    badgeBg: 'bg-gray-100 text-gray-700 border-gray-200',
-  };
-}
-
 
 // 変更比較用の正規化シリアライズ関数（未定義値や不要プロパティの差異を排除）
 function serializeRecords(recs: WasteRecord[]): string {
@@ -179,16 +115,16 @@ export default function WasteCountPage() {
   const [isLoadingTargets, setIsLoadingTargets] = useState(true);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // コメント入力モーダル用の状態
-  const [commentModalIndex, setCommentModalIndex] = useState<number | null>(null);
+  // コメント入力モーダル用の状態（商品コード基準で安全に管理）
+  const [commentModalCode, setCommentModalCode] = useState<string | null>(null);
   const [tempComment, setTempComment] = useState<string>('');
 
-  // 完売時間入力モーダル用の状態
-  const [timeModalIndex, setTimeModalIndex] = useState<number | null>(null);
+  // 完売時間入力モーダル用の状態（商品コード基準で安全に管理）
+  const [timeModalCode, setTimeModalCode] = useState<string | null>(null);
   const [tempTime, setTempTime] = useState<string>('');
 
-  // 試食数入力モーダル用の状態
-  const [sampleModalIndex, setSampleModalIndex] = useState<number | null>(null);
+  // 試食数入力モーダル用の状態（商品コード基準で安全に管理）
+  const [sampleModalCode, setSampleModalCode] = useState<string | null>(null);
   const [tempSampleCount, setTempSampleCount] = useState<number>(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -277,7 +213,11 @@ export default function WasteCountPage() {
         const res = await fetch(`/api/waste/targets?date=${targetDate}`);
         const data = await res.json();
         if (res.ok) {
-          const loaded = data.records || [];
+          // 企業ごとのカテゴリー定義順（大カテゴリー → 中カテゴリー → 商品コード順）で整列
+          const comparator = createCategoryComparator(
+            Array.isArray(data.categoryGroups) && data.categoryGroups.length > 0 ? data.categoryGroups : undefined
+          );
+          const loaded: WasteRecord[] = [...(data.records || [])].sort(comparator);
           setRecords(loaded);
           setSavedSnapshot(serializeRecords(loaded));
           setProducts(loaded.map((r: any) => ({
@@ -393,13 +333,74 @@ export default function WasteCountPage() {
     }
   };
 
-  // レコードの更新
-  const handleRecordChange = (index: number, field: keyof WasteRecord, value: any) => {
-    setRecords(prev => {
-      const newRecords = [...prev];
-      newRecords[index] = { ...newRecords[index], [field]: value };
-      return newRecords;
+  // 最終入荷数（展開数 = オーダー数 + 納品差異、0以上）を計算するヘルパー
+  const getActualDeliveryQty = (rec: WasteRecord): number => {
+    return Math.max(0, Number(rec.orderQuantity || 0) + Number(rec.deliveryDiff || 0));
+  };
+
+  // ロス数＋試食数が最終入荷数を超過している商品リスト（納品差異減算・AI認識後の超過を検知）
+  const overLimitRecords = useMemo(() => {
+    return records.filter(r => {
+      const actualDelivery = getActualDeliveryQty(r);
+      return Number(r.wasteCount || 0) + Number(r.sampleCount || 0) > actualDelivery;
     });
+  }, [records]);
+
+  // 試食モーダル対象商品の残り入力可能上限（最終入荷数 − ロス数）
+  const sampleModalTarget = useMemo(
+    () => (sampleModalCode !== null ? records.find(r => r.productCode === sampleModalCode) || null : null),
+    [records, sampleModalCode]
+  );
+  const sampleModalActualDelivery = sampleModalTarget ? getActualDeliveryQty(sampleModalTarget) : 0;
+  const sampleModalMaxSample = sampleModalTarget
+    ? Math.max(0, sampleModalActualDelivery - Number(sampleModalTarget.wasteCount || 0))
+    : 0;
+
+  // レコードの更新（商品コード基準で更新し、並び順変更時の誤編集を防止）
+  const handleRecordChange = (productCode: string, field: keyof WasteRecord, value: any) => {
+    setRecords(prev =>
+      prev.map(rec => (rec.productCode === productCode ? { ...rec, [field]: value } : rec))
+    );
+  };
+
+  // ロス数の増減（長押し連続実行時も「最終入荷数 − 試食数」の上限を超えないよう安全にクランプ）
+  const adjustWasteCount = (productCode: string, delta: number) => {
+    setRecords(prev =>
+      prev.map(rec => {
+        if (rec.productCode !== productCode) return rec;
+        const actualDelivery = getActualDeliveryQty(rec);
+        const maxWaste = Math.max(0, actualDelivery - Number(rec.sampleCount || 0));
+        const current = Number(rec.wasteCount || 0);
+        // 減らす操作は現在超過状態でも常に許可し、増やす操作は maxWaste で上限ガード
+        const next = delta < 0 ? Math.max(0, current + delta) : Math.min(maxWaste, Math.max(0, current + delta));
+        return { ...rec, wasteCount: next };
+      })
+    );
+  };
+
+  // ロス数の直接数値入力（上限を超えた入力は自動制限）
+  const setWasteCountClamped = (productCode: string, nextVal: number) => {
+    setRecords(prev =>
+      prev.map(rec => {
+        if (rec.productCode !== productCode) return rec;
+        const actualDelivery = getActualDeliveryQty(rec);
+        const maxWaste = Math.max(0, actualDelivery - Number(rec.sampleCount || 0));
+        const clamped = Math.min(maxWaste, Math.max(0, nextVal));
+        return { ...rec, wasteCount: clamped };
+      })
+    );
+  };
+
+  // 納品差異の増減（最終入荷数がマイナスにならないよう -orderQuantity を下限にガード）
+  const adjustDeliveryDiff = (productCode: string, delta: number) => {
+    setRecords(prev =>
+      prev.map(rec => {
+        if (rec.productCode !== productCode) return rec;
+        const minDiff = -Math.max(0, Number(rec.orderQuantity || 0));
+        const nextDiff = Math.max(minDiff, Number(rec.deliveryDiff || 0) + delta);
+        return { ...rec, deliveryDiff: nextDiff };
+      })
+    );
   };
 
   // 時刻ヘルパー
@@ -418,9 +419,10 @@ export default function WasteCountPage() {
   };
 
   // 完売時間モーダル操作
-  const openTimeModal = (index: number) => {
-    setTimeModalIndex(index);
-    const current = records[index].soldOutTime;
+  const openTimeModal = (productCode: string) => {
+    const target = records.find(r => r.productCode === productCode);
+    setTimeModalCode(productCode);
+    const current = target?.soldOutTime;
     if (current) {
       setTempTime(current);
     } else {
@@ -444,77 +446,104 @@ export default function WasteCountPage() {
   };
 
   const saveTimeModal = () => {
-    if (timeModalIndex !== null) {
-      handleRecordChange(timeModalIndex, 'soldOutTime', tempTime);
-      setTimeModalIndex(null);
+    if (timeModalCode !== null) {
+      handleRecordChange(timeModalCode, 'soldOutTime', tempTime);
+      setTimeModalCode(null);
     }
   };
 
   const clearTimeModal = () => {
-    if (timeModalIndex !== null) {
-      handleRecordChange(timeModalIndex, 'soldOutTime', '');
-      setTimeModalIndex(null);
+    if (timeModalCode !== null) {
+      handleRecordChange(timeModalCode, 'soldOutTime', '');
+      setTimeModalCode(null);
     }
   };
 
   // 試食数モーダル操作
-  const openSampleModal = (index: number) => {
-    setSampleModalIndex(index);
-    setTempSampleCount(records[index].sampleCount || 0);
+  const openSampleModal = (productCode: string) => {
+    const target = records.find(r => r.productCode === productCode);
+    setSampleModalCode(productCode);
+    setTempSampleCount(target?.sampleCount || 0);
   };
 
   const saveSampleModal = () => {
-    if (sampleModalIndex !== null) {
-      handleRecordChange(sampleModalIndex, 'sampleCount', tempSampleCount);
-      setSampleModalIndex(null);
+    if (sampleModalCode !== null) {
+      const clamped = Math.min(sampleModalMaxSample, Math.max(0, tempSampleCount));
+      handleRecordChange(sampleModalCode, 'sampleCount', clamped);
+      setSampleModalCode(null);
     }
   };
 
   const clearSampleModal = () => {
-    if (sampleModalIndex !== null) {
-      handleRecordChange(sampleModalIndex, 'sampleCount', 0);
-      setSampleModalIndex(null);
+    if (sampleModalCode !== null) {
+      handleRecordChange(sampleModalCode, 'sampleCount', 0);
+      setSampleModalCode(null);
     }
   };
 
   // クリアボタン: 完売時間・ロス数・コメントをリセット
-  const clearRecord = (index: number) => {
-    const code = records[index]?.productCode;
-    if (code && aiDetectedCodes.has(code)) {
+  const clearRecord = (productCode: string) => {
+    if (aiDetectedCodes.has(productCode)) {
       const nextSet = new Set(aiDetectedCodes);
-      nextSet.delete(code);
+      nextSet.delete(productCode);
       setAiDetectedCodes(nextSet);
     }
-    setRecords(prev => {
-      const newRecords = [...prev];
-      newRecords[index] = {
-        ...newRecords[index],
-        wasteCount: 0,
-        soldOutTime: '',
-        comment: '',
-        deliveryDiff: 0,
-        sampleCount: 0
-      };
-      return newRecords;
-    });
+    setRecords(prev =>
+      prev.map(rec =>
+        rec.productCode === productCode
+          ? {
+              ...rec,
+              wasteCount: 0,
+              soldOutTime: '',
+              comment: '',
+              deliveryDiff: 0,
+              sampleCount: 0,
+            }
+          : rec
+      )
+    );
   };
 
   // コメントモーダルを開く
-  const openCommentModal = (index: number) => {
-    setCommentModalIndex(index);
-    setTempComment(records[index].comment || '');
+  const openCommentModal = (productCode: string) => {
+    const target = records.find(r => r.productCode === productCode);
+    setCommentModalCode(productCode);
+    setTempComment(target?.comment || '');
   };
 
   // コメントを確定保存
   const saveComment = () => {
-    if (commentModalIndex !== null) {
-      handleRecordChange(commentModalIndex, 'comment', tempComment.trim());
-      setCommentModalIndex(null);
+    if (commentModalCode !== null) {
+      handleRecordChange(commentModalCode, 'comment', tempComment.trim());
+      setCommentModalCode(null);
     }
   };
 
   // データの保存
   const handleSave = async () => {
+    // 保存前チェック：ロス数＋試食数が最終入荷数を超過している商品がある場合は保存をブロック
+    if (overLimitRecords.length > 0) {
+      const summaryNames = overLimitRecords
+        .slice(0, 3)
+        .map(r => {
+          const maxQty = getActualDeliveryQty(r);
+          const total = Number(r.wasteCount || 0) + Number(r.sampleCount || 0);
+          return `「${r.productName}」（合計${total}個 / 最終入荷${maxQty}個）`;
+        })
+        .join('、');
+      const moreSuffix = overLimitRecords.length > 3 ? ` 他${overLimitRecords.length - 3}品目` : '';
+      setMessage({
+        type: 'error',
+        text: `ロス数と試食数の合計が最終入荷数を超えている商品があるため保存できません：${summaryNames}${moreSuffix}。数量または納品差異を修正してください。`,
+      });
+      // 最初の超過商品カードまで自動スクロール
+      const firstEl = document.getElementById(`waste-card-${overLimitRecords[0].productCode}`);
+      if (firstEl) {
+        firstEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      return;
+    }
+
     setIsSaving(true);
     setMessage(null);
     try {
@@ -687,14 +716,26 @@ export default function WasteCountPage() {
               この日の販売オーダーが見つかりません。トップ画面の「オーダー表 一括読込」でExcelを取り込んでください。
             </div>
           ) : (
-            records.map((record, idx) => {
+            records.map(record => {
             const isAiCounted = aiDetectedCodes.has(record.productCode);
             const style = getCategoryStyle(record.category, record.productCode);
+            const showSubBadge = Boolean(record.subCategory && record.subCategory !== record.category);
+            const actualDeliveryQty = getActualDeliveryQty(record);
+            const totalUsedQty = Number(record.wasteCount || 0) + Number(record.sampleCount || 0);
+            const maxWasteForItem = Math.max(0, actualDeliveryQty - Number(record.sampleCount || 0));
+            const isOverLimit = totalUsedQty > actualDeliveryQty;
+            const isDeliveryAtMin = actualDeliveryQty <= 0;
+            const isWasteAtMax = Number(record.wasteCount || 0) >= maxWasteForItem;
             return (
               <div
+                id={`waste-card-${record.productCode}`}
                 key={record.productCode}
                 className={`border-2 rounded-xl sm:rounded-2xl shadow-xs p-2 sm:p-2.5 transition-all hover:shadow-sm ${style.cardBg} ${
-                  isAiCounted ? 'border-blue-500 ring-2 ring-blue-200/70' : style.cardBorder
+                  isOverLimit
+                    ? 'border-red-500 ring-2 ring-red-200'
+                    : isAiCounted
+                    ? 'border-blue-500 ring-2 ring-blue-200/70'
+                    : style.cardBorder
                 }`}
               >
 {/* 上段（1行目）: 商品名 ＆ 発注数・納品差異（コメント・クリアは2行目右端へ移動して商品名領域を最大化） */}
@@ -706,6 +747,11 @@ export default function WasteCountPage() {
                         className={`hidden sm:inline-flex items-center text-[9px] font-bold px-1.5 py-0.2 rounded border whitespace-nowrap flex-shrink-0 ${style.badgeBg}`}
                       >
                         {record.category}
+                      </span>
+                    )}
+                    {showSubBadge && (
+                      <span className="hidden sm:inline-flex items-center text-[9px] font-semibold px-1.5 py-0.2 rounded bg-white/80 text-slate-700 border border-slate-300/80 whitespace-nowrap flex-shrink-0">
+                        {record.subCategory}
                       </span>
                     )}
                     <span className="text-xs sm:text-sm font-bold text-gray-900 leading-tight truncate">
@@ -738,14 +784,15 @@ export default function WasteCountPage() {
                     {/* 納品差異ステッパー［ー］［＋］ */}
                     <div className="flex items-center gap-0.5">
                       <RepeatButton
-                        onAction={() => handleRecordChange(idx, 'deliveryDiff', (record.deliveryDiff || 0) - 1)}
+                        disabled={isDeliveryAtMin}
+                        onAction={() => adjustDeliveryDiff(record.productCode, -1)}
                         className="h-6 w-6 sm:h-7 sm:w-7 rounded-md bg-purple-100 hover:bg-purple-200 active:bg-purple-300 text-purple-900 font-black text-[11px] sm:text-xs flex items-center justify-center border border-purple-300"
                         ariaLabel="納品数を1減らす"
                       >
                         ー
                       </RepeatButton>
                       <RepeatButton
-                        onAction={() => handleRecordChange(idx, 'deliveryDiff', (record.deliveryDiff || 0) + 1)}
+                        onAction={() => adjustDeliveryDiff(record.productCode, 1)}
                         className="h-6 w-6 sm:h-7 sm:w-7 rounded-md bg-purple-100 hover:bg-purple-200 active:bg-purple-300 text-purple-900 font-black text-[11px] sm:text-xs flex items-center justify-center border border-purple-300"
                         ariaLabel="納品数を1増やす"
                       >
@@ -762,7 +809,7 @@ export default function WasteCountPage() {
                     {/* 完売時間ボタン */}
                     <button
                       type="button"
-                      onClick={() => openTimeModal(idx)}
+                      onClick={() => openTimeModal(record.productCode)}
                       className={`h-7 px-1.5 sm:px-2 rounded-md text-[10px] sm:text-xs font-bold shadow-2xs flex items-center gap-0.5 transition-colors whitespace-nowrap ${
                         record.soldOutTime
                           ? 'bg-orange-500 hover:bg-orange-600 text-white font-black'
@@ -777,7 +824,7 @@ export default function WasteCountPage() {
                     {/* 試食ボタン */}
                     <button
                       type="button"
-                      onClick={() => openSampleModal(idx)}
+                      onClick={() => openSampleModal(record.productCode)}
                       className={`h-7 px-1.5 sm:px-2 rounded-md text-[10px] sm:text-xs font-bold shadow-2xs flex items-center gap-0.5 transition-colors whitespace-nowrap ${
                         (record.sampleCount || 0) > 0
                           ? 'bg-emerald-600 hover:bg-emerald-700 text-white font-black'
@@ -792,7 +839,7 @@ export default function WasteCountPage() {
                     {/* ロス数: [ 0 ] 個 [ー] [＋] */}
                     <div className="flex items-center gap-0.5">
                       <span className="text-[10px] sm:text-xs font-bold text-gray-700 whitespace-nowrap">ロス:</span>
-                      <div className="flex items-center bg-gray-50 border border-gray-300 rounded-md px-1.5 h-8 sm:h-9">
+                      <div className={`flex items-center bg-gray-50 border rounded-md px-1.5 h-8 sm:h-9 ${isOverLimit ? 'border-red-400 bg-red-50' : 'border-gray-300'}`}>
                         <input
                           type="text"
                           inputMode="numeric"
@@ -800,22 +847,24 @@ export default function WasteCountPage() {
                           value={record.wasteCount}
                           onChange={e => {
                             const val = e.target.value.replace(/[^0-9]/g, '');
-                            handleRecordChange(idx, 'wasteCount', val === '' ? 0 : parseInt(val, 10));
+                            setWasteCountClamped(record.productCode, val === '' ? 0 : parseInt(val, 10));
                           }}
-                          className="w-9 sm:w-11 text-center text-lg sm:text-xl font-black bg-transparent border-none p-0 focus:outline-none text-gray-900 tabular-nums leading-none"
+                          className={`w-9 sm:w-11 text-center text-lg sm:text-xl font-black bg-transparent border-none p-0 focus:outline-none tabular-nums leading-none ${isOverLimit ? 'text-red-700' : 'text-gray-900'}`}
                         />
                         <span className="text-[10px] sm:text-xs font-semibold text-gray-500 ml-0.5">個</span>
                       </div>
                       <div className="flex items-center gap-0.5">
                         <RepeatButton
-                          onAction={() => handleRecordChange(idx, 'wasteCount', Math.max(0, record.wasteCount - 1))}
+                          disabled={record.wasteCount <= 0}
+                          onAction={() => adjustWasteCount(record.productCode, -1)}
                           className="h-8 sm:h-9 w-7 sm:w-8 rounded-md bg-blue-100 hover:bg-blue-200 active:bg-blue-300 text-blue-900 font-black text-sm flex items-center justify-center border border-blue-300"
                           ariaLabel="ロス数を1減らす"
                         >
                           ー
                         </RepeatButton>
                         <RepeatButton
-                          onAction={() => handleRecordChange(idx, 'wasteCount', record.wasteCount + 1)}
+                          disabled={isWasteAtMax}
+                          onAction={() => adjustWasteCount(record.productCode, 1)}
                           className="h-8 sm:h-9 w-7 sm:w-8 rounded-md bg-blue-100 hover:bg-blue-200 active:bg-blue-300 text-blue-900 font-black text-sm flex items-center justify-center border border-blue-300"
                           ariaLabel="ロス数を1増やす"
                         >
@@ -829,7 +878,7 @@ export default function WasteCountPage() {
                   <div className="flex items-center gap-1 ml-auto flex-shrink-0">
                     <button
                       type="button"
-                      onClick={() => openCommentModal(idx)}
+                      onClick={() => openCommentModal(record.productCode)}
                       className={`h-7 px-2 rounded-md text-[10px] sm:text-xs font-bold shadow-2xs text-white transition-colors flex items-center justify-center gap-0.5 whitespace-nowrap ${
                         record.comment ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-orange-500 hover:bg-orange-600'
                       }`}
@@ -840,7 +889,7 @@ export default function WasteCountPage() {
 
                     <button
                       type="button"
-                      onClick={() => clearRecord(idx)}
+                      onClick={() => clearRecord(record.productCode)}
                       className="h-7 px-2 rounded-md text-[10px] sm:text-xs font-bold shadow-2xs bg-blue-600 hover:bg-blue-700 text-white transition-colors whitespace-nowrap"
                     >
                       クリア
@@ -848,7 +897,17 @@ export default function WasteCountPage() {
                   </div>
                 </div>
 
-                                {/* メモ・コメントが既に記入されている場合は下部に小さく表示 */}
+                {/* 上限超過時の赤警告バー */}
+                {isOverLimit && (
+                  <div className="mt-1.5 px-2 py-1 rounded-md bg-red-100 border border-red-300 text-red-800 text-[11px] font-bold flex items-center gap-1">
+                    <AlertCircle className="w-3.5 h-3.5 text-red-600 flex-shrink-0" />
+                    <span>
+                      ロス({record.wasteCount})＋試食({record.sampleCount || 0})＝{totalUsedQty}個が最終入荷数({actualDeliveryQty}個)を超えています
+                    </span>
+                  </div>
+                )}
+
+                {/* メモ・コメントが既に記入されている場合は下部に小さく表示 */}
                 {record.comment && (
                   <div className="mt-1.5 pt-1 border-t border-gray-100 flex items-start gap-1.5 text-xs text-gray-600">
                     <MessageSquare className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0 mt-0.5" />
@@ -864,9 +923,14 @@ export default function WasteCountPage() {
       {/* 画面下部固定の保存ボタンバー */}
       <div className="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-sm border-t p-3 z-20 shadow-lg">
         <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs sm:text-sm text-gray-600">
+          <div className="flex items-center gap-2 flex-wrap text-xs sm:text-sm text-gray-600">
             <span>登録件数: <span className="font-bold text-gray-900">{records.length}</span> 品目</span>
-            {isDirty && (
+            {overLimitRecords.length > 0 && (
+              <span className="text-red-800 font-bold bg-red-100 border border-red-300 px-2 py-0.5 rounded-md text-[11px] sm:text-xs">
+                ⚠️ 上限超過: {overLimitRecords.length}品目
+              </span>
+            )}
+            {isDirty && overLimitRecords.length === 0 && (
               <span className="text-amber-800 font-bold bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md text-[11px] sm:text-xs">
                 ● 未保存の変更あり
               </span>
@@ -876,7 +940,9 @@ export default function WasteCountPage() {
             onClick={handleSave}
             disabled={isSaving || records.length === 0}
             className={`py-3 px-8 rounded-xl font-bold flex items-center justify-center gap-2 shadow-md disabled:opacity-50 transition-colors text-base text-white ${
-              isDirty
+              overLimitRecords.length > 0
+                ? 'bg-red-600 hover:bg-red-700 active:bg-red-800 ring-2 ring-red-300'
+                : isDirty
                 ? 'bg-amber-600 hover:bg-amber-700 active:bg-amber-800 ring-2 ring-amber-300'
                 : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800'
             }`}
@@ -890,7 +956,7 @@ export default function WasteCountPage() {
 
 
       {/* 完売時間入力ポップアップモーダル */}
-      {timeModalIndex !== null && (
+      {timeModalCode !== null && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4 animate-in fade-in zoom-in-95">
             <div className="flex items-center justify-between border-b pb-2">
@@ -900,7 +966,7 @@ export default function WasteCountPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setTimeModalIndex(null)}
+                onClick={() => setTimeModalCode(null)}
                 className="text-gray-400 hover:text-gray-600 p-1"
               >
                 <X className="w-5 h-5" />
@@ -909,7 +975,7 @@ export default function WasteCountPage() {
 
             <div className="space-y-3 text-center">
               <p className="text-sm font-extrabold text-gray-800 truncate">
-                {records[timeModalIndex]?.productName}
+                {records.find(r => r.productCode === timeModalCode)?.productName}
               </p>
 
               {/* 「今！」ボタン */}
@@ -997,7 +1063,7 @@ export default function WasteCountPage() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setTimeModalIndex(null)}
+                  onClick={() => setTimeModalCode(null)}
                   className="px-4 py-2 rounded-xl text-gray-600 bg-gray-100 hover:bg-gray-200 text-xs font-semibold"
                 >
                   キャンセル
@@ -1016,7 +1082,7 @@ export default function WasteCountPage() {
       )}
 
       {/* 試食数入力ポップアップモーダル */}
-      {sampleModalIndex !== null && (
+      {sampleModalCode !== null && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4 animate-in fade-in zoom-in-95">
             <div className="flex items-center justify-between border-b pb-2">
@@ -1026,7 +1092,7 @@ export default function WasteCountPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setSampleModalIndex(null)}
+                onClick={() => setSampleModalCode(null)}
                 className="text-gray-400 hover:text-gray-600 p-1"
               >
                 <X className="w-5 h-5" />
@@ -1035,10 +1101,13 @@ export default function WasteCountPage() {
 
             <div className="space-y-3 text-center">
               <p className="text-sm font-extrabold text-gray-800 truncate">
-                {records[sampleModalIndex]?.productName}
+                {sampleModalTarget?.productName}
               </p>
               <p className="text-xs text-gray-500">
                 カットして試食提供した数量を1個単位で登録できます。
+              </p>
+              <p className="text-[11px] font-bold text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1 inline-block">
+                登録可能上限: {sampleModalMaxSample}個（最終入荷 {sampleModalActualDelivery}個 − ロス {sampleModalTarget?.wasteCount || 0}個）
               </p>
 
               {/* 試食数パネル（直接入力可能） */}
@@ -1052,7 +1121,8 @@ export default function WasteCountPage() {
                     value={tempSampleCount}
                     onChange={e => {
                       const val = e.target.value.replace(/[^0-9]/g, '');
-                      setTempSampleCount(val === '' ? 0 : parseInt(val, 10));
+                      const parsed = val === '' ? 0 : parseInt(val, 10);
+                      setTempSampleCount(Math.min(sampleModalMaxSample, Math.max(0, parsed)));
                     }}
                     className="text-5xl font-black text-emerald-950 bg-transparent text-center w-24 outline-none tabular-nums"
                   />
@@ -1063,6 +1133,7 @@ export default function WasteCountPage() {
               {/* 1個単位ステッパー［ー］［＋］（左にー、右に＋。長押しで連続増減） */}
               <div className="flex items-center justify-center gap-3 pt-1">
                 <RepeatButton
+                  disabled={tempSampleCount <= 0}
                   onAction={() => setTempSampleCount(prev => Math.max(0, prev - 1))}
                   className="h-12 w-20 rounded-xl bg-emerald-100 hover:bg-emerald-200 active:bg-emerald-300 text-emerald-950 font-black text-xl flex items-center justify-center border-2 border-emerald-300 shadow-xs"
                   ariaLabel="1個減らす"
@@ -1070,7 +1141,8 @@ export default function WasteCountPage() {
                   ー 1個
                 </RepeatButton>
                 <RepeatButton
-                  onAction={() => setTempSampleCount(prev => prev + 1)}
+                  disabled={tempSampleCount >= sampleModalMaxSample}
+                  onAction={() => setTempSampleCount(prev => Math.min(sampleModalMaxSample, prev + 1))}
                   className="h-12 w-20 rounded-xl bg-emerald-100 hover:bg-emerald-200 active:bg-emerald-300 text-emerald-950 font-black text-xl flex items-center justify-center border-2 border-emerald-300 shadow-xs"
                   ariaLabel="1個増やす"
                 >
@@ -1082,22 +1154,25 @@ export default function WasteCountPage() {
               <div className="flex items-center justify-center gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => setTempSampleCount(prev => prev + 1)}
-                  className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold rounded-lg border"
+                  disabled={tempSampleCount >= sampleModalMaxSample}
+                  onClick={() => setTempSampleCount(prev => Math.min(sampleModalMaxSample, prev + 1))}
+                  className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 disabled:opacity-40 text-gray-800 text-xs font-bold rounded-lg border"
                 >
                   +1個
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTempSampleCount(prev => prev + 2)}
-                  className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold rounded-lg border"
+                  disabled={tempSampleCount >= sampleModalMaxSample}
+                  onClick={() => setTempSampleCount(prev => Math.min(sampleModalMaxSample, prev + 2))}
+                  className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 disabled:opacity-40 text-gray-800 text-xs font-bold rounded-lg border"
                 >
                   +2個
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTempSampleCount(prev => prev + 5)}
-                  className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold rounded-lg border"
+                  disabled={tempSampleCount >= sampleModalMaxSample}
+                  onClick={() => setTempSampleCount(prev => Math.min(sampleModalMaxSample, prev + 5))}
+                  className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 disabled:opacity-40 text-gray-800 text-xs font-bold rounded-lg border"
                 >
                   +5個
                 </button>
@@ -1115,7 +1190,7 @@ export default function WasteCountPage() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setSampleModalIndex(null)}
+                  onClick={() => setSampleModalCode(null)}
                   className="px-4 py-2 rounded-xl text-gray-600 bg-gray-100 hover:bg-gray-200 text-xs font-semibold"
                 >
                   キャンセル
@@ -1134,7 +1209,7 @@ export default function WasteCountPage() {
       )}
 
       {/* コメント入力モーダル */}
-      {commentModalIndex !== null && (
+      {commentModalCode !== null && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4 animate-in fade-in zoom-in-95">
             <div className="flex items-center justify-between border-b pb-2">
@@ -1144,7 +1219,7 @@ export default function WasteCountPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setCommentModalIndex(null)}
+                onClick={() => setCommentModalCode(null)}
                 className="text-gray-400 hover:text-gray-600 p-1"
               >
                 <X className="w-5 h-5" />
@@ -1153,7 +1228,7 @@ export default function WasteCountPage() {
 
             <div>
               <p className="text-sm font-bold text-gray-800 mb-1">
-                {records[commentModalIndex]?.productName}
+                {records.find(r => r.productCode === commentModalCode)?.productName}
               </p>
               <p className="text-xs text-gray-500 mb-2">
                 天候の影響、焼き上がり状況、売れ行きの傾向など最大100文字で記録できます。
@@ -1173,7 +1248,7 @@ export default function WasteCountPage() {
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setCommentModalIndex(null)}
+                onClick={() => setCommentModalCode(null)}
                 className="px-4 py-2 rounded-xl text-gray-600 bg-gray-100 hover:bg-gray-200 text-sm font-semibold"
               >
                 キャンセル

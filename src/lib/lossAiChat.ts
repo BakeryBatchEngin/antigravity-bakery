@@ -53,7 +53,13 @@ v_stores AS (
   WHERE id = ANY($1::int[])
 ),
 v_products AS (
-  SELECT product_code, product_name, retail_price, category
+  SELECT
+    product_code,
+    product_name,
+    retail_price,
+    COALESCE(cost_price, 0)::numeric AS cost_price,
+    COALESCE(category, '') AS category,
+    COALESCE(sub_category, '') AS sub_category
   FROM public.store_products
   WHERE tenant_id = $2::int
 ),
@@ -85,7 +91,9 @@ v_daily_base AS (
     k.product_code,
     COALESCE(p.product_name, o.product_name, w.product_name, '（名称不明）') AS product_name,
     COALESCE(p.category, '') AS category,
+    COALESCE(p.sub_category, '') AS sub_category,
     COALESCE(p.retail_price, 0) AS price,
+    COALESCE(p.cost_price, 0)::numeric AS cost_price,
     COALESCE(o.quantity, w.order_quantity, 0) AS order_qty,
     o.quantity AS order_table_qty,
     w.order_quantity AS waste_table_qty,
@@ -114,7 +122,10 @@ v_daily AS (
     ((b.order_qty + b.delivery_diff) * b.price) AS delivered_amount,
     CASE WHEN b.waste_recorded THEN (b.order_qty + b.delivery_diff - b.waste_qty - b.sample_qty) * b.price ELSE 0 END AS sold_amount,
     (b.waste_qty * b.price) AS waste_amount,
-    (b.sample_qty * b.price) AS sample_amount
+    (b.sample_qty * b.price) AS sample_amount,
+    CASE WHEN b.waste_recorded THEN (b.order_qty + b.delivery_diff - b.waste_qty - b.sample_qty) * b.cost_price ELSE 0 END AS sold_cost,
+    (b.waste_qty * b.cost_price) AS waste_cost,
+    (b.sample_qty * b.cost_price) AS sample_cost
   FROM v_daily_base b
 )
 `;
@@ -127,24 +138,28 @@ export const SCHEMA_DESCRIPTION = `
    store_id, store_code, store_name
 
 2) v_products … 販売商品マスタ
-   product_code, product_name, retail_price(売価・円), category(部門)
+   product_code, product_name, retail_price(売価・円), cost_price(商品原価・円、小数2桁まで対応。0は原価未登録),
+   category(大カテゴリー), sub_category(中カテゴリー・生地の種類)
 
 3) v_daily … 店舗×日付×商品ごとの日次実績（メインの分析用テーブル）
    store_id, store_name, store_code,
    target_date (TEXT 'YYYY-MM-DD'。日付計算が必要なら target_date::date),
-   product_code, product_name, category, price(売価),
+   product_code, product_name, category(大カテゴリー), sub_category(中カテゴリー・生地の種類),
+   price(売価・円), cost_price(商品原価・円、小数2桁まで対応。0は未登録),
    order_qty(オーダー数。オーダー表優先),
    order_table_qty(当初の販売オーダー表に記録された発注数),
    waste_table_qty(店舗がロスパン登録時に入力した発注数),
    is_order_mismatched(オーダー表とロス登録側の発注数に差異・入力齟齬がある場合 true),
    delivery_diff(納品差異), delivered_qty(納品数=オーダー+差異),
    waste_qty(ロス数), sample_qty(試食数), sold_qty(販売数),
-   order_amount(オーダー金額), delivered_amount(納品金額), sold_amount(販売金額),
-   waste_amount(ロス金額), sample_amount(試食金額),
+   order_amount(オーダー金額・売価), delivered_amount(納品金額・売価), sold_amount(販売金額・売価),
+   waste_amount(ロス金額・売価), sample_amount(試食金額・売価),
+   sold_cost(販売原価), waste_cost(ロス原価 = waste_qty * cost_price), sample_cost(試食原価 = sample_qty * cost_price),
    sold_out_time(完売時刻 'HH:MM' または NULL), store_comment(店長コメント),
    waste_recorded(その店舗のその日にロス入力が行われていれば true)
-   ※ ロス入力前の日（waste_recorded=false）は sold_qty / sold_amount が 0 になります。
-   ※ 「売上」= sold_amount、「ロス率」= waste_amount / sold_amount（sold_amountの合計が0のときはNULL）。
+   ※ ロス入力前の日（waste_recorded=false）は sold_qty / sold_amount / sold_cost が 0 になります。
+   ※ 「売上」= sold_amount、「ロス率（売価ベース）」= waste_amount / sold_amount、「対売上ロス原価率」= waste_cost / sold_amount（sold_amountの合計が0のときはNULL）。
+   ※ 原価の合計金額（ロス原価・試食原価・販売原価）は、SUM(waste_cost) を最後に ROUND(SUM(waste_cost)) で円単位（整数）に四捨五入して返してください。
 
 4) v_order_days … オーダーが登録済みの (store_id, target_date) の一覧
 5) v_waste_days … ロスが入力済みの (store_id, target_date) の一覧
@@ -265,7 +280,10 @@ ${SCHEMA_DESCRIPTION}
 - 並び替え（ORDER BY）と件数制限（LIMIT）を適切に付ける。ランキングは指定件数（例: 20個）を LIMIT に反映。
 - ロス率や構成比は百分率の数値（例: 3.25）にして ROUND(...,2) で丸め、列名は「ロス率(%)」のようにしない（ダブルクォート不可のため）。別名は ロス率パーセント のように記号を使わない名前にする。
 - 0除算は NULLIF(分母,0) で避ける。
-- 売上の集計は sold_amount、ロスは waste_amount、数量は sold_qty / waste_qty を使う。
+- 売上の集計は sold_amount、売価ベースのロスは waste_amount、原価ベースのロス（ロス原価）は ROUND(SUM(waste_cost))、試食原価は ROUND(SUM(sample_cost))、数量は sold_qty / waste_qty を使う。
+- 対売上ロス原価率は ROUND(SUM(waste_cost) * 100.0 / NULLIF(SUM(sold_amount), 0), 2) で求める。
+- 大カテゴリー別は category、生地別（中カテゴリー別）は sub_category で GROUP BY する。
+- 原価未登録の商品は cost_price <= 0 で判定できる。ロス原価の集計時に原価未登録（0円）の商品が含まれる可能性がある場合は、その旨を回答文に簡潔に補足する。
 - 店舗別の集計は store_name でGROUP BYし、結果に店舗名を含める。
 
 【回答のルール】

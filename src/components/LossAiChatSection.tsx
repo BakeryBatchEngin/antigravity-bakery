@@ -465,7 +465,7 @@ export default function LossAiChatSection({ defaultOpen = true }: LossAiChatSect
               type="text"
               value={input}
               onChange={e => setInput(e.target.value)}
-              placeholder="質問を入力（例: ロス率の良い順に店舗ランキングを作って / 先週の売上トップ20）"
+              placeholder="質問を入力（例: 先月の店舗別ロス原価ランキング / ハード系の生地別ロス原価 / 先週の売上トップ20）"
               disabled={isSending}
               className="flex-1 bg-[#08151b] border border-teal-800/60 rounded-xl px-4 py-3 text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400 focus:ring-1 focus:ring-emerald-400 transition-colors shadow-inner disabled:opacity-50"
             />

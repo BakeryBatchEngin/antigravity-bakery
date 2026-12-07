@@ -27,6 +27,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import LossTrendChart from '@/components/analytics/LossTrendChart';
 import LossAiChatSection from '@/components/LossAiChatSection';
 import { getWeekInfoFromDate } from '@/lib/lossWeekUtils';
+import { formatCostNumber } from '@/lib/productCategories';
 
 // ==========================================
 // 型定義
@@ -39,14 +40,22 @@ interface DailySummaryData {
   deliveryAmount: number;
   wasteAmount: number;
   wasteRate: number;
+  wasteCost: number;
+  wasteCostRate: number;
   sampleAmount: number;
   sampleRate: number;
+  sampleCost: number;
+  sampleCostRate: number;
+  unregisteredCostCount: number;
 }
 
 interface DailyAnalyticsRow {
   productCode: string;
   productName: string;
+  category: string;
+  subCategory: string;
   price: number;
+  costPrice: number;
   orderQty: number;
   orderAmount: number;
   deliveryDiff: number;
@@ -56,8 +65,10 @@ interface DailyAnalyticsRow {
   soldAmount: number;
   wasteCount: number;
   wasteAmount: number;
+  wasteCost: number;
   sampleCount: number;
   sampleAmount: number;
+  sampleCost: number;
   soldOutTime: string;
   soldOutPercent: number;
   soldOutStatus: 'early' | 'normal' | 'late' | 'not_sold_out' | 'no_time';
@@ -86,8 +97,13 @@ interface PeriodMetric {
   deliveryAmount: number;
   wasteAmount: number;
   wasteRate: number;
+  wasteCost: number;
+  wasteCostRate: number;
   sampleAmount: number;
   sampleRate: number;
+  sampleCost: number;
+  sampleCostRate: number;
+  unregisteredCostCount?: number;
 }
 
 interface PeriodSegment {
@@ -112,8 +128,10 @@ interface TopWasteItem {
   productCode: string;
   productName: string;
   category: string;
+  costPrice: number;
   wasteCount: number;
   wasteAmount: number;
+  wasteCost: number;
   wasteRate: number;
 }
 
@@ -159,6 +177,7 @@ interface PeriodAnalyticsData {
   rankings: {
     topSales: TopSalesItem[];
     topWaste: TopWasteItem[];
+    topWasteByCost: TopWasteItem[];
     topEarlySoldOut: TopEarlySoldOutItem[];
   };
   categoryBreakdown: CategoryBreakdownItem[];
@@ -209,6 +228,8 @@ export default function LossAnalyticsPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [analyzingAi, setAnalyzingAi] = useState<boolean>(false);
+  // 期間モード「ロス額ワースト5」の表示順切替（売価順 / 原価順）
+  const [wasteRankSort, setWasteRankSort] = useState<'retail' | 'cost'>('retail');
 
   // データフェッチ
   useEffect(() => {
@@ -325,7 +346,10 @@ export default function LossAnalyticsPage() {
       const headers = [
         '商品コード',
         '商品名',
+        '大カテゴリー',
+        '中カテゴリー（生地）',
         '商品単価（税抜き）',
+        '商品原価',
         'オーダー数',
         'オーダー金額',
         '納品差分',
@@ -334,23 +358,31 @@ export default function LossAnalyticsPage() {
         '販売金額',
         'ロス数',
         'ロス金額',
+        'ロス原価',
         '試食数',
         '試食金額',
+        '試食原価',
         '完売時刻',
         'コメント',
       ];
       const lines = [
         `"${dayData.targetDate}（${dayData.dayLabel}）実績データ - ${dayData.store.name}"`,
         `"販売総額",${dayData.summary.soldAmount},"発注総額",${dayData.summary.orderAmount},"納品総額",${dayData.summary.deliveryAmount}`,
-        `"ロス総額",${dayData.summary.wasteAmount},"ロス率",${(dayData.summary.wasteRate * 100).toFixed(2)}%`,
-        `"試食総額",${dayData.summary.sampleAmount},"試食率",${(dayData.summary.sampleRate * 100).toFixed(2)}%`,
+        `"ロス総額（売価）",${dayData.summary.wasteAmount},"ロス率","${(dayData.summary.wasteRate * 100).toFixed(2)}%","ロス原価総額",${dayData.summary.wasteCost},"対売上ロス原価率","${(dayData.summary.wasteCostRate * 100).toFixed(2)}%"`,
+        `"試食総額（売価）",${dayData.summary.sampleAmount},"試食率","${(dayData.summary.sampleRate * 100).toFixed(2)}%","試食原価総額",${dayData.summary.sampleCost}`,
+        ...(dayData.summary.unregisteredCostCount > 0
+          ? [`"※原価未登録の商品あり（${dayData.summary.unregisteredCostCount}品目・0円集計）"`]
+          : []),
         '',
         headers.map(h => `"${h}"`).join(','),
         ...dayData.rows.map(r =>
           [
             r.productCode,
             `"${r.productName.replace(/"/g, '""')}"`,
+            `"${(r.category || '').replace(/"/g, '""')}"`,
+            `"${(r.subCategory || '').replace(/"/g, '""')}"`,
             r.price,
+            r.costPrice,
             r.orderQty,
             r.orderAmount,
             r.deliveryDiff,
@@ -359,8 +391,10 @@ export default function LossAnalyticsPage() {
             r.soldAmount,
             r.wasteCount,
             r.wasteAmount,
+            r.wasteCost,
             r.sampleCount,
             r.sampleAmount,
+            r.sampleCost,
             r.soldOutTime,
             `"${(r.comment || '').replace(/"/g, '""')}"`,
           ].join(',')
@@ -368,7 +402,7 @@ export default function LossAnalyticsPage() {
       ];
       downloadCsvFile(lines, `実績解析_${dayData.store.name}_${dayData.targetDate}.csv`);
     } else {
-      // 週次・月次・年次（エクセルフォーマット完全準拠）
+      // 週次・月次・年次（エクセルフォーマット準拠＋原価ロス指標追加）
       if (!periodData) return;
       const { periodLabel, store, summary, segments, rankings, categoryBreakdown } = periodData;
 
@@ -377,15 +411,22 @@ export default function LossAnalyticsPage() {
       // 1行目: 表題
       lines.push(`"${periodLabel}‐${store.name}"`);
 
-      // 2〜4行目: 上部サマリー
+      // 2〜5行目: 上部サマリー
       lines.push(
         `"販売総額",${summary.soldAmount},"発注総額",${summary.orderAmount},"納品総額",${summary.deliveryAmount}`
       );
-      lines.push(`"ロス総額",${summary.wasteAmount},"ロス率","${(summary.wasteRate * 100).toFixed(2)}%"`);
-      lines.push(`"試食総額",${summary.sampleAmount},"試食率","${(summary.sampleRate * 100).toFixed(2)}%"`);
+      lines.push(
+        `"ロス総額（売価）",${summary.wasteAmount},"ロス率","${(summary.wasteRate * 100).toFixed(2)}%","ロス原価総額",${summary.wasteCost},"対売上ロス原価率","${(summary.wasteCostRate * 100).toFixed(2)}%"`
+      );
+      lines.push(
+        `"試食総額（売価）",${summary.sampleAmount},"試食率","${(summary.sampleRate * 100).toFixed(2)}%","試食原価総額",${summary.sampleCost}`
+      );
+      if ((summary.unregisteredCostCount || 0) > 0) {
+        lines.push(`"※原価未登録の商品あり（${summary.unregisteredCostCount}品目・0円集計）"`);
+      }
       lines.push('');
 
-      // 6〜14行目: 推移表（横軸: セグメント）
+      // 推移表（横軸: セグメント）
       const segHeaders = segments.map(s => `"${s.label}"`);
       lines.push([`""`, ...segHeaders, `"合計"`].join(','));
 
@@ -399,7 +440,7 @@ export default function LossAnalyticsPage() {
         [`"納品総額"`, ...segments.map(s => s.metrics.deliveryAmount), summary.deliveryAmount].join(',')
       );
       lines.push(
-        [`"ロス総額"`, ...segments.map(s => s.metrics.wasteAmount), summary.wasteAmount].join(',')
+        [`"ロス総額（売価）"`, ...segments.map(s => s.metrics.wasteAmount), summary.wasteAmount].join(',')
       );
       lines.push(
         [
@@ -409,7 +450,17 @@ export default function LossAnalyticsPage() {
         ].join(',')
       );
       lines.push(
-        [`"試食総額"`, ...segments.map(s => s.metrics.sampleAmount), summary.sampleAmount].join(',')
+        [`"ロス原価総額"`, ...segments.map(s => s.metrics.wasteCost), summary.wasteCost].join(',')
+      );
+      lines.push(
+        [
+          `"対売上ロス原価率"`,
+          ...segments.map(s => `"${(s.metrics.wasteCostRate * 100).toFixed(2)}%"`),
+          `"${(summary.wasteCostRate * 100).toFixed(2)}%"`,
+        ].join(',')
+      );
+      lines.push(
+        [`"試食総額（売価）"`, ...segments.map(s => s.metrics.sampleAmount), summary.sampleAmount].join(',')
       );
       lines.push(
         [
@@ -417,6 +468,9 @@ export default function LossAnalyticsPage() {
           ...segments.map(s => `"${(s.metrics.sampleRate * 100).toFixed(2)}%"`),
           `"${(summary.sampleRate * 100).toFixed(2)}%"`,
         ].join(',')
+      );
+      lines.push(
+        [`"試食原価総額"`, ...segments.map(s => s.metrics.sampleCost), summary.sampleCost].join(',')
       );
       lines.push('');
 
@@ -431,15 +485,28 @@ export default function LossAnalyticsPage() {
         }
       }
 
-      // ロス額TOP5
+      // ロス額TOP5（売価順・原価併記）
       for (let i = 0; i < 5; i++) {
         const item = rankings.topWaste[i];
         if (item) {
           lines.push(
-            `"ロス額${i + 1}位商品","${item.productName}",${item.wasteAmount},"${item.wasteCount}個","${(item.wasteRate * 100).toFixed(2)}%"`
+            `"ロス額（売価）${i + 1}位商品","${item.productName}",${item.wasteAmount},"原価:${item.wasteCost}円","${item.wasteCount}個","${(item.wasteRate * 100).toFixed(2)}%"`
           );
         } else {
-          lines.push(`"ロス額${i + 1}位商品","-"`);
+          lines.push(`"ロス額（売価）${i + 1}位商品","-"`);
+        }
+      }
+
+      // ロス原価TOP5（原価順・売価併記）
+      const topWasteByCost = rankings.topWasteByCost || [];
+      for (let i = 0; i < 5; i++) {
+        const item = topWasteByCost[i];
+        if (item) {
+          lines.push(
+            `"ロス原価${i + 1}位商品","${item.productName}",${item.wasteCost},"売価:${item.wasteAmount}円","${item.wasteCount}個","${(item.wasteRate * 100).toFixed(2)}%"`
+          );
+        } else {
+          lines.push(`"ロス原価${i + 1}位商品","-"`);
         }
       }
 
@@ -864,7 +931,15 @@ export default function LossAnalyticsPage() {
                       <p className="text-xl sm:text-2xl font-black text-rose-950 tabular-nums mt-0.5">
                         ¥{dayData.summary.wasteAmount.toLocaleString()}
                       </p>
-                      <span className="text-[10px] text-rose-700 font-medium">（ロス総額 ÷ 販売総額）</span>
+                      <div className="mt-1.5 pt-1.5 border-t border-rose-200/80 flex items-center justify-between gap-1 text-[11px] font-bold text-indigo-900 tabular-nums">
+                        <span>ロス原価</span>
+                        <span>
+                          ¥{(dayData.summary.wasteCost || 0).toLocaleString()}
+                          <span className="text-[10px] font-semibold text-indigo-700 ml-1">
+                            ({((dayData.summary.wasteCostRate || 0) * 100).toFixed(2)}%)
+                          </span>
+                        </span>
+                      </div>
                     </div>
 
                     <div className="bg-amber-50/80 border border-amber-200/80 rounded-xl p-3">
@@ -877,7 +952,10 @@ export default function LossAnalyticsPage() {
                       <p className="text-xl sm:text-2xl font-black text-amber-950 tabular-nums mt-0.5">
                         ¥{dayData.summary.sampleAmount.toLocaleString()}
                       </p>
-                      <span className="text-[10px] text-amber-700 font-medium">（試食総額 ÷ 販売総額）</span>
+                      <div className="mt-1.5 pt-1.5 border-t border-amber-200/80 flex items-center justify-between gap-1 text-[11px] font-bold text-amber-900 tabular-nums">
+                        <span>試食原価</span>
+                        <span>¥{(dayData.summary.sampleCost || 0).toLocaleString()}</span>
+                      </div>
                     </div>
 
                     <div className="bg-blue-50/80 border border-blue-200/80 rounded-xl p-3">
@@ -888,6 +966,13 @@ export default function LossAnalyticsPage() {
                       <span className="text-[10px] text-blue-700 font-medium">（当日オーダー対象）</span>
                     </div>
                   </div>
+
+                  {/* 原価未登録商品の注意表示 */}
+                  {(dayData.summary.unregisteredCostCount || 0) > 0 && (
+                    <p className="mt-2.5 text-[11px] text-amber-800 bg-amber-50/80 border border-amber-200/80 rounded-lg px-2.5 py-1.5 font-medium">
+                      ※原価未登録の商品あり（{dayData.summary.unregisteredCostCount}品目）— 未登録商品は0円として集計しています（販売商品マスタから原価を登録できます）
+                    </p>
+                  )}
                 </div>
 
                 {/* AI分析カード */}
@@ -962,18 +1047,19 @@ export default function LossAnalyticsPage() {
                   <div>
                     <h3 className="text-base font-bold text-gray-900">商品別 詳細実績一覧</h3>
                     <p className="text-xs text-gray-500">
-                      A〜O列（15項目）: オーダー・納品差分・販売・ロス・試食・完売グラフ
+                      売価・原価・オーダー・納品差分・販売・ロス（売価／原価）・試食（売価／原価）・完売グラフ
                     </p>
                   </div>
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="w-full text-xs text-left border-collapse min-w-[1300px]">
+                  <table className="w-full text-xs text-left border-collapse min-w-[1480px]">
                     <thead>
                       <tr className="bg-slate-100 text-gray-700 font-bold border-b border-gray-200 select-none">
                         <th className="py-2.5 px-2.5 text-left whitespace-nowrap">商品コード</th>
                         <th className="py-2.5 px-3 text-left whitespace-nowrap min-w-[12rem]">商品名</th>
                         <th className="py-2.5 px-2 text-right whitespace-nowrap">単価(税抜)</th>
+                        <th className="py-2.5 px-2 text-right whitespace-nowrap bg-indigo-50/70 text-indigo-950">原価</th>
                         <th className="py-2.5 px-2 text-right whitespace-nowrap">オーダー数</th>
                         <th className="py-2.5 px-2 text-right whitespace-nowrap">オーダー金額</th>
                         <th className="py-2.5 px-2 text-right whitespace-nowrap">納品差分</th>
@@ -990,13 +1076,19 @@ export default function LossAnalyticsPage() {
                         <th className="py-2.5 px-2 text-right whitespace-nowrap bg-rose-100/50 text-rose-950">
                           ロス金額
                         </th>
+                        <th className="py-2.5 px-2 text-right whitespace-nowrap bg-indigo-100/60 text-indigo-950">
+                          ロス原価
+                        </th>
                         <th className="py-2.5 px-2 text-right whitespace-nowrap bg-amber-100/50 text-amber-950">
                           試食数
                         </th>
                         <th className="py-2.5 px-2 text-right whitespace-nowrap bg-amber-100/50 text-amber-950">
                           試食金額
                         </th>
-                        <th className="py-2.5 px-3 text-center whitespace-nowrap min-w-[11rem]">完売グラフ</th>
+                        <th className="py-2.5 px-2 text-right whitespace-nowrap bg-amber-100/70 text-amber-950">
+                          試食原価
+                        </th>
+                        <th className="py-2.5 px-3 text-center whitespace-nowrap min-w-[10rem]">完売グラフ</th>
                         <th className="py-2.5 px-3 text-left whitespace-nowrap min-w-[10rem]">コメント</th>
                       </tr>
                     </thead>
@@ -1014,6 +1106,13 @@ export default function LossAnalyticsPage() {
                           </td>
                           <td className="py-2 px-2 text-right font-medium text-gray-700 tabular-nums">
                             {row.price.toLocaleString()}
+                          </td>
+                          <td className="py-2 px-2 text-right font-medium bg-indigo-50/30 tabular-nums whitespace-nowrap">
+                            {row.costPrice > 0 ? (
+                              <span className="text-indigo-900">{formatCostNumber(row.costPrice)}</span>
+                            ) : (
+                              <span className="text-[10px] text-gray-400">未登録</span>
+                            )}
                           </td>
                           <td className="py-2 px-2 text-right font-bold text-gray-900 tabular-nums">
                             {row.orderQty > 0 ? row.orderQty : ''}
@@ -1057,11 +1156,29 @@ export default function LossAnalyticsPage() {
                           >
                             {row.wasteAmount > 0 ? row.wasteAmount.toLocaleString() : '-'}
                           </td>
+                          <td
+                            className={`py-2 px-2 text-right font-bold tabular-nums bg-indigo-50/40 ${
+                              row.wasteCount > 0 && row.costPrice > 0 ? 'text-indigo-950 font-black' : 'text-gray-400'
+                            }`}
+                          >
+                            {row.wasteCount > 0
+                              ? row.costPrice > 0
+                                ? row.wasteCost.toLocaleString()
+                                : '未登録'
+                              : '-'}
+                          </td>
                           <td className="py-2 px-2 text-right font-medium text-amber-900 bg-amber-50/40 tabular-nums">
                             {row.sampleCount > 0 ? row.sampleCount : '-'}
                           </td>
                           <td className="py-2 px-2 text-right font-medium text-amber-900 bg-amber-50/40 tabular-nums">
                             {row.sampleAmount > 0 ? row.sampleAmount.toLocaleString() : '-'}
+                          </td>
+                          <td className="py-2 px-2 text-right font-medium text-amber-950 bg-amber-50/60 tabular-nums">
+                            {row.sampleCount > 0
+                              ? row.costPrice > 0
+                                ? row.sampleCost.toLocaleString()
+                                : '未登録'
+                              : '-'}
                           </td>
                           <td className="py-2 px-3 text-center">
                             {row.soldOutStatus === 'not_sold_out' ? (
@@ -1159,7 +1276,7 @@ export default function LossAnalyticsPage() {
                     <span className="text-[10px] text-slate-500 font-medium">（入荷増減反映後）</span>
                   </div>
 
-                  {/* ロス総額 & ロス率 */}
+                  {/* ロス総額 & ロス率（原価ロス併記） */}
                   <div className="bg-rose-50/80 border border-rose-200/80 rounded-xl p-3.5">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-rose-800">ロス総額</span>
@@ -1170,10 +1287,18 @@ export default function LossAnalyticsPage() {
                     <p className="text-xl sm:text-2xl font-black text-rose-950 tabular-nums mt-0.5">
                       ¥{periodData.summary.wasteAmount.toLocaleString()}
                     </p>
-                    <span className="text-[10px] text-rose-700 font-medium">（期間ロス総額）</span>
+                    <div className="mt-1.5 pt-1.5 border-t border-rose-200/80 flex items-center justify-between gap-1 text-[11px] font-bold text-indigo-900 tabular-nums">
+                      <span>ロス原価</span>
+                      <span>
+                        ¥{(periodData.summary.wasteCost || 0).toLocaleString()}
+                        <span className="text-[10px] font-semibold text-indigo-700 ml-1">
+                          ({((periodData.summary.wasteCostRate || 0) * 100).toFixed(2)}%)
+                        </span>
+                      </span>
+                    </div>
                   </div>
 
-                  {/* 試食総額 & 試食率 */}
+                  {/* 試食総額 & 試食率（試食原価併記） */}
                   <div className="bg-amber-50/80 border border-amber-200/80 rounded-xl p-3.5">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-amber-800">試食総額</span>
@@ -1184,9 +1309,19 @@ export default function LossAnalyticsPage() {
                     <p className="text-xl sm:text-2xl font-black text-amber-950 tabular-nums mt-0.5">
                       ¥{periodData.summary.sampleAmount.toLocaleString()}
                     </p>
-                    <span className="text-[10px] text-amber-700 font-medium">（期間試食総額）</span>
+                    <div className="mt-1.5 pt-1.5 border-t border-amber-200/80 flex items-center justify-between gap-1 text-[11px] font-bold text-amber-900 tabular-nums">
+                      <span>試食原価</span>
+                      <span>¥{(periodData.summary.sampleCost || 0).toLocaleString()}</span>
+                    </div>
                   </div>
                 </div>
+
+                {/* 原価未登録商品の注意表示 */}
+                {(periodData.summary.unregisteredCostCount || 0) > 0 && (
+                  <p className="text-[11px] text-amber-800 bg-amber-50/80 border border-amber-200/80 rounded-lg px-3 py-1.5 font-medium">
+                    ※原価未登録の商品あり（{periodData.summary.unregisteredCostCount}品目）— 未登録商品は0円として集計しています（販売商品マスタから原価を登録できます）
+                  </p>
+                )}
               </div>
 
               {/* ② 期間推移テーブル（Excel 7〜14行目相当） */}
@@ -1307,6 +1442,43 @@ export default function LossAnalyticsPage() {
                         </td>
                       </tr>
 
+                      {/* ロス原価総額 */}
+                      <tr className="hover:bg-slate-50 transition-colors bg-indigo-50/25">
+                        <td className="py-2.5 px-3 font-bold text-indigo-950 sticky left-0 bg-white/95 z-10 border-r whitespace-nowrap">
+                          ロス原価総額
+                        </td>
+                        {periodData.segments.map(s => (
+                          <td key={s.key} className="py-2.5 px-3 text-right tabular-nums text-indigo-950 font-bold">
+                            ¥{(s.metrics.wasteCost || 0).toLocaleString()}
+                          </td>
+                        ))}
+                        <td className="py-2.5 px-3 text-right tabular-nums font-black text-indigo-950 bg-indigo-100/50">
+                          ¥{(periodData.summary.wasteCost || 0).toLocaleString()}
+                        </td>
+                      </tr>
+
+                      {/* 対売上ロス原価率 */}
+                      <tr className="hover:bg-slate-50 transition-colors bg-indigo-50/35">
+                        <td className="py-2.5 px-3 font-bold text-indigo-950 sticky left-0 bg-white/95 z-10 border-r whitespace-nowrap">
+                          対売上ロス原価率
+                        </td>
+                        {periodData.segments.map(s => {
+                          const isUnrecorded = s.hasRecordedData === false && s.metrics.orderAmount > 0;
+                          return (
+                            <td key={s.key} className="py-2.5 px-3 text-right tabular-nums text-indigo-900 font-extrabold">
+                              {isUnrecorded ? (
+                                <span className="text-gray-400 font-normal">-</span>
+                              ) : (
+                                `${((s.metrics.wasteCostRate || 0) * 100).toFixed(2)}%`
+                              )}
+                            </td>
+                          );
+                        })}
+                        <td className="py-2.5 px-3 text-right tabular-nums font-black text-indigo-900 bg-indigo-200/50">
+                          {((periodData.summary.wasteCostRate || 0) * 100).toFixed(2)}%
+                        </td>
+                      </tr>
+
                       {/* 試食総額 */}
                       <tr className="hover:bg-slate-50 transition-colors bg-amber-50/20">
                         <td className="py-2.5 px-3 font-bold text-amber-950 sticky left-0 bg-white/95 z-10 border-r">
@@ -1334,6 +1506,21 @@ export default function LossAnalyticsPage() {
                         ))}
                         <td className="py-2.5 px-3 text-right tabular-nums font-black text-amber-900 bg-amber-200/50">
                           {(periodData.summary.sampleRate * 100).toFixed(2)}%
+                        </td>
+                      </tr>
+
+                      {/* 試食原価総額 */}
+                      <tr className="hover:bg-slate-50 transition-colors bg-amber-50/40">
+                        <td className="py-2.5 px-3 font-bold text-amber-950 sticky left-0 bg-white/95 z-10 border-r whitespace-nowrap">
+                          試食原価総額
+                        </td>
+                        {periodData.segments.map(s => (
+                          <td key={s.key} className="py-2.5 px-3 text-right tabular-nums text-amber-950 font-semibold">
+                            ¥{(s.metrics.sampleCost || 0).toLocaleString()}
+                          </td>
+                        ))}
+                        <td className="py-2.5 px-3 text-right tabular-nums font-bold text-amber-950 bg-amber-100/60">
+                          ¥{(periodData.summary.sampleCost || 0).toLocaleString()}
                         </td>
                       </tr>
                     </tbody>
@@ -1405,58 +1592,120 @@ export default function LossAnalyticsPage() {
                   )}
                 </div>
 
-                {/* ロス額ワーストTOP5 */}
+                {/* ロス額ワーストTOP5（売価順／原価順 切替対応） */}
                 <div className="bg-white rounded-2xl shadow-sm border p-4 space-y-3">
-                  <div className="flex items-center justify-between border-b pb-2">
+                  <div className="flex items-center justify-between border-b pb-2 gap-2">
                     <div className="flex items-center gap-1.5 text-rose-800">
                       <AlertOctagon className="w-4 h-4 text-rose-600" />
                       <h4 className="text-sm font-extrabold">ロス額ワースト 5</h4>
                     </div>
-                    <span className="text-[10px] text-gray-400 font-bold">期間ロス金額順</span>
+                    <div className="inline-flex p-0.5 bg-slate-100 rounded-lg text-[10px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setWasteRankSort('retail')}
+                        className={`px-2 py-0.5 rounded-md transition-all ${
+                          wasteRankSort === 'retail'
+                            ? 'bg-white text-rose-800 shadow-2xs font-black'
+                            : 'text-gray-500 hover:text-gray-800'
+                        }`}
+                      >
+                        売価順
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setWasteRankSort('cost')}
+                        className={`px-2 py-0.5 rounded-md transition-all ${
+                          wasteRankSort === 'cost'
+                            ? 'bg-white text-indigo-800 shadow-2xs font-black'
+                            : 'text-gray-500 hover:text-gray-800'
+                        }`}
+                      >
+                        原価順
+                      </button>
+                    </div>
                   </div>
 
-                  {periodData.rankings.topWaste.length === 0 ? (
-                    <div className="py-8 text-center text-xs text-gray-400">データがありません</div>
-                  ) : (
-                    <div className="space-y-2">
-                      {periodData.rankings.topWaste.map(item => (
-                        <div
-                          key={item.productCode}
-                          className="flex items-center justify-between p-2 rounded-xl bg-slate-50 border border-slate-100 hover:bg-rose-50/50 transition-colors"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black shrink-0 ${
-                                item.rank === 1
-                                  ? 'bg-rose-500 text-white'
-                                  : item.rank === 2
-                                  ? 'bg-rose-400 text-white'
-                                  : 'bg-rose-200 text-rose-900'
-                              }`}
-                            >
-                              {item.rank}
-                            </span>
-                            <div className="min-w-0">
-                              <p className="text-xs font-black text-gray-900 truncate">
-                                {item.productName}
-                              </p>
-                              <span className="text-[10px] text-gray-400 font-medium">
-                                {item.category}
+                  {(() => {
+                    const activeWasteList =
+                      wasteRankSort === 'cost'
+                        ? periodData.rankings.topWasteByCost || []
+                        : periodData.rankings.topWaste;
+
+                    if (activeWasteList.length === 0) {
+                      return (
+                        <div className="py-8 text-center text-xs text-gray-400">
+                          {wasteRankSort === 'cost'
+                            ? '原価登録済みのロスデータがありません'
+                            : 'データがありません'}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="space-y-2">
+                        {activeWasteList.map(item => (
+                          <div
+                            key={item.productCode}
+                            className="flex items-center justify-between p-2 rounded-xl bg-slate-50 border border-slate-100 hover:bg-rose-50/50 transition-colors gap-2"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black shrink-0 ${
+                                  wasteRankSort === 'cost'
+                                    ? item.rank === 1
+                                      ? 'bg-indigo-600 text-white'
+                                      : item.rank === 2
+                                      ? 'bg-indigo-500 text-white'
+                                      : 'bg-indigo-200 text-indigo-900'
+                                    : item.rank === 1
+                                    ? 'bg-rose-500 text-white'
+                                    : item.rank === 2
+                                    ? 'bg-rose-400 text-white'
+                                    : 'bg-rose-200 text-rose-900'
+                                }`}
+                              >
+                                {item.rank}
                               </span>
+                              <div className="min-w-0">
+                                <p className="text-xs font-black text-gray-900 truncate">
+                                  {item.productName}
+                                </p>
+                                <span className="text-[10px] text-gray-400 font-medium">
+                                  {item.category}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0 font-mono">
+                              {wasteRankSort === 'cost' ? (
+                                <>
+                                  <p className="text-xs font-black text-indigo-950">
+                                    原価 ¥{(item.wasteCost || 0).toLocaleString()}
+                                  </p>
+                                  <p className="text-[10px] text-rose-700 font-semibold">
+                                    売価 ¥{item.wasteAmount.toLocaleString()} / {item.wasteCount}個
+                                  </p>
+                                </>
+                              ) : (
+                                <>
+                                  <p className="text-xs font-black text-rose-950">
+                                    ¥{item.wasteAmount.toLocaleString()}
+                                  </p>
+                                  <p className="text-[10px] text-indigo-800 font-bold">
+                                    {item.costPrice > 0
+                                      ? `原価 ¥${(item.wasteCost || 0).toLocaleString()}`
+                                      : '原価未登録'}
+                                  </p>
+                                  <span className="text-[10px] text-rose-700 font-bold">
+                                    {item.wasteCount}個 ({(item.wasteRate * 100).toFixed(1)}%)
+                                  </span>
+                                </>
+                              )}
                             </div>
                           </div>
-                          <div className="text-right shrink-0 font-mono">
-                            <p className="text-xs font-black text-rose-950">
-                              ¥{item.wasteAmount.toLocaleString()}
-                            </p>
-                            <span className="text-[10px] text-rose-700 font-bold">
-                              {item.wasteCount}個 ({(item.wasteRate * 100).toFixed(1)}%)
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* 早期完売TOP5（新機能！） */}

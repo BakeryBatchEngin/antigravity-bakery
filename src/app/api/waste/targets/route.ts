@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { getSessionUser } from '@/lib/session';
 import { resolveLossStoreId } from '@/lib/lossStore';
+import { buildCategoryGroupsFromRows, createCategoryComparator } from '@/lib/productCategories';
 
 export async function GET(req: Request) {
   try {
@@ -31,15 +32,30 @@ export async function GET(req: Request) {
     const tenantId = storeRow?.tenant_id || user.tenant_id || null;
 
     const masterMap = new Map<string, any>();
+    let categoryGroups = buildCategoryGroupsFromRows([]);
     if (tenantId) {
       const masterRows = await db.all(
-        `SELECT product_code, product_name, retail_price, category, characteristics
+        `SELECT product_code, product_name, retail_price, category, sub_category, characteristics
          FROM store_products
          WHERE tenant_id = $1`,
         [tenantId]
       );
       for (const m of masterRows) {
         masterMap.set(m.product_code, m);
+      }
+
+      // 企業ごとの2階層カテゴリー並び順を取得（未設定時は標準定義へ自動フォールバック）
+      try {
+        const catRows = await db.all(
+          `SELECT major_category, sub_category, major_sort_order, sub_sort_order
+           FROM store_product_categories
+           WHERE tenant_id = $1
+           ORDER BY major_sort_order ASC, sub_sort_order ASC, id ASC`,
+          [tenantId]
+        );
+        categoryGroups = buildCategoryGroupsFromRows(catRows);
+      } catch {
+        categoryGroups = buildCategoryGroupsFromRows([]);
       }
     }
 
@@ -90,11 +106,15 @@ export async function GET(req: Request) {
         deliveryDiff: Number(waste?.delivery_diff || 0),
         sampleCount: Number(waste?.sample_count || 0),
         category: master?.category || '',
+        subCategory: master?.sub_category || '',
         characteristics: master?.characteristics || '',
       };
     });
 
-    return NextResponse.json({ records: results, storeId });
+    // 企業のカスタム定義に従い、大カテゴリー順 → 中カテゴリー（生地の種類）順 → 商品コード昇順で整列
+    results.sort(createCategoryComparator(categoryGroups));
+
+    return NextResponse.json({ records: results, storeId, categoryGroups });
   } catch (error: any) {
     console.error('Error fetching waste targets:', error);
     return NextResponse.json(

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { getSessionUser } from '@/lib/session';
 import { resolveLossStoreId } from '@/lib/lossStore';
+import { normalizeCostPrice } from '@/lib/productCategories';
 import ExcelJS from 'exceljs';
 
 async function resolveTenantId(db: any, user: any): Promise<number | null> {
@@ -32,7 +33,7 @@ export async function GET() {
     }
 
     const products = await db.all(
-      `SELECT product_code, product_name, retail_price, category, characteristics, alias_1, alias_2, alias_3
+      `SELECT product_code, product_name, retail_price, cost_price, category, sub_category, characteristics, alias_1, alias_2, alias_3
        FROM store_products
        WHERE tenant_id = ?
        ORDER BY product_code ASC`,
@@ -46,7 +47,9 @@ export async function GET() {
       { header: '商品コード', key: 'product_code', width: 16 },
       { header: '商品名', key: 'product_name', width: 32 },
       { header: '価格', key: 'retail_price', width: 14 },
-      { header: '商品カテゴリー', key: 'category', width: 22 },
+      { header: '商品原価', key: 'cost_price', width: 14 },
+      { header: '大カテゴリー', key: 'category', width: 20 },
+      { header: '中カテゴリー（生地の種類）', key: 'sub_category', width: 24 },
       { header: '商品の特性', key: 'characteristics', width: 45 },
       { header: '別名1', key: 'alias_1', width: 20 },
       { header: '別名2', key: 'alias_2', width: 20 },
@@ -66,7 +69,9 @@ export async function GET() {
         product_code: 'S-001',
         product_name: 'バゲット',
         retail_price: 351,
+        cost_price: 105.5,
         category: 'ハード系',
+        sub_category: 'バゲット生地',
         characteristics: '看板商品・夕方まで欠品厳禁・翌日ラスク加工可',
         alias_1: 'バケット',
         alias_2: 'フランスパン',
@@ -77,8 +82,10 @@ export async function GET() {
         sheet.addRow({
           product_code: p.product_code,
           product_name: p.product_name,
-          retail_price: p.retail_price ?? 0,
+          retail_price: Number(p.retail_price ?? 0),
+          cost_price: normalizeCostPrice(p.cost_price),
           category: p.category || '',
+          sub_category: p.sub_category || '',
           characteristics: p.characteristics || '',
           alias_1: p.alias_1 || '',
           alias_2: p.alias_2 || '',

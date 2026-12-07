@@ -77,18 +77,19 @@ export async function POST(req: Request) {
 
     const { mimeType, base64Data } = extractBase64AndMime(imageBase64);
 
-    // 販売商品マスタのカテゴリー・特性情報があれば取得して認識精度を高める
+    // 販売商品マスタの2階層カテゴリー・特性情報があれば取得して認識精度を高める
     const storeRow = await db.get('SELECT tenant_id FROM stores WHERE id = $1', [storeId]);
     const tenantId = storeRow?.tenant_id || user.tenant_id || null;
-    const masterInfoMap = new Map<string, { category: string; characteristics: string }>();
+    const masterInfoMap = new Map<string, { category: string; subCategory: string; characteristics: string }>();
     if (tenantId) {
       const masterRows = await db.all(
-        `SELECT product_code, category, characteristics FROM store_products WHERE tenant_id = $1`,
+        `SELECT product_code, category, sub_category, characteristics FROM store_products WHERE tenant_id = $1`,
         [tenantId]
       );
       for (const mr of masterRows) {
         masterInfoMap.set(mr.product_code, {
           category: mr.category || '',
+          subCategory: mr.sub_category || '',
           characteristics: mr.characteristics || '',
         });
       }
@@ -98,7 +99,15 @@ export async function POST(req: Request) {
       .map((p: any) => {
         const info = masterInfoMap.get(p.product_code);
         const extra: string[] = [];
-        if (info?.category) extra.push(`分類:${info.category}`);
+        if (info?.category) {
+          const catLabel =
+            info.subCategory && info.subCategory !== info.category
+              ? `${info.category}/${info.subCategory}`
+              : info.category;
+          extra.push(`分類:${catLabel}`);
+        } else if (info?.subCategory) {
+          extra.push(`生地:${info.subCategory}`);
+        }
         if (info?.characteristics) extra.push(`特徴:${info.characteristics}`);
         return `- "${p.product_code}": ${p.product_name}${extra.length > 0 ? ` (${extra.join(' / ')})` : ''}`;
       })

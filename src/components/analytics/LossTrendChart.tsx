@@ -13,8 +13,12 @@ export interface TrendSegment {
     deliveryAmount: number;
     wasteAmount: number;
     wasteRate: number;
+    wasteCost?: number;
+    wasteCostRate?: number;
     sampleAmount: number;
     sampleRate: number;
+    sampleCost?: number;
+    sampleCostRate?: number;
   };
 }
 
@@ -316,6 +320,14 @@ export default function LossTrendChart({ segments, height = 320 }: LossTrendChar
                   ¥{segments[hoveredIdx].metrics.wasteAmount.toLocaleString()}
                 </span>
               </div>
+              {segments[hoveredIdx].metrics.wasteCost !== undefined && (
+                <div>
+                  <span className="text-[10px] text-gray-400 block">ロス原価</span>
+                  <span className="text-indigo-300 font-bold">
+                    ¥{segments[hoveredIdx].metrics.wasteCost.toLocaleString()}
+                  </span>
+                </div>
+              )}
               <div>
                 <span className="text-[10px] text-gray-400 block">ロス率</span>
                 <span className="text-amber-400 font-bold">

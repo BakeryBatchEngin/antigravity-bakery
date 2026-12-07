@@ -26,6 +26,37 @@ export async function POST(req: Request) {
     const effectiveStoreId = resolved.storeId;
     const userId = user.id;
 
+    // ===== 事前バリデーション（ロス数＋試食数が最終入荷数を超過していないかサーバー側でも厳格チェック） =====
+    const invalidItems: string[] = [];
+    for (const record of records) {
+      const orderQty = Math.max(0, Number.isFinite(Number(record.orderQuantity)) ? Math.trunc(Number(record.orderQuantity)) : 0);
+      const deliveryDiff = Number.isFinite(Number(record.deliveryDiff)) ? Math.trunc(Number(record.deliveryDiff)) : 0;
+      const wasteCount = Number.isFinite(Number(record.wasteCount)) ? Math.trunc(Number(record.wasteCount)) : 0;
+      const sampleCount = Number.isFinite(Number(record.sampleCount)) ? Math.trunc(Number(record.sampleCount)) : 0;
+      const actualDeliveryQty = orderQty + deliveryDiff;
+
+      if (actualDeliveryQty < 0) {
+        invalidItems.push(`「${record.productName || record.productCode}」（最終入荷数がマイナス: ${actualDeliveryQty}個）`);
+      } else if (wasteCount < 0 || sampleCount < 0) {
+        invalidItems.push(`「${record.productName || record.productCode}」（ロス数・試食数にマイナス値あり）`);
+      } else if (wasteCount + sampleCount > actualDeliveryQty) {
+        invalidItems.push(
+          `「${record.productName || record.productCode}」（ロス${wasteCount}＋試食${sampleCount}＝${wasteCount + sampleCount}個 / 最終入荷${actualDeliveryQty}個）`
+        );
+      }
+    }
+
+    if (invalidItems.length > 0) {
+      const preview = invalidItems.slice(0, 3).join('、');
+      const more = invalidItems.length > 3 ? ` 他${invalidItems.length - 3}品目` : '';
+      return NextResponse.json(
+        {
+          error: `ロス数と試食数の合計が最終入荷数を超えている商品があるため保存できません：${preview}${more}`,
+        },
+        { status: 400 }
+      );
+    }
+
     await db.transactionWithUser(userId, effectiveStoreId, user.role, async (txDb) => {
       // ===== 1. 対象日の既存レコードを1回のクエリで一括ロード（N+1往復を根絶） =====
       const existingRows = (await txDb.all(
