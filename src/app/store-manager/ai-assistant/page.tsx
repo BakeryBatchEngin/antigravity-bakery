@@ -11,6 +11,7 @@ export default function LossAiChatPage() {
   const canUse =
     user?.role === 'company_loss_manager' ||
     user?.role === 'area_loss_manager' ||
+    user?.role === 'hq_loss_viewer' ||
     user?.role === 'admin' ||
     user?.role === 'super_admin';
 

@@ -223,9 +223,10 @@ export default function UsersAdminPage() {
                             user.role === 'store_loss_manager' ? 'bg-orange-900/30 text-orange-400 border-orange-800' :
                             user.role === 'company_loss_manager' ? 'bg-rose-900/30 text-rose-400 border-rose-800' :
                             user.role === 'area_loss_manager' ? 'bg-sky-900/30 text-sky-400 border-sky-800' :
+                            user.role === 'hq_loss_viewer' ? 'bg-teal-900/30 text-teal-300 border-teal-700' :
                             'bg-emerald-900/30 text-emerald-400 border-emerald-800'
                           }`}>
-                            {user.role.toUpperCase()}
+                            {user.role === 'hq_loss_viewer' ? '本部閲覧' : user.role.toUpperCase()}
                           </span>
                         </td>
                         <td className="p-4 text-xs">
@@ -374,6 +375,7 @@ export default function UsersAdminPage() {
                   <option value="area_loss_manager">Area Loss Manager (エリアロス統括マネージャー / 担当店舗のみ)</option>
                   <option value="manager">Manager (エリアマネージャー / 複数店舗管理)</option>
                   <option value="company_loss_manager">Company Loss Manager (企業ロス統括管理者 / 全店アクセス)</option>
+                  <option value="hq_loss_viewer">本部閲覧 (役員・本部スタッフ専用 / 全店閲覧・実績解析・AIチャット)</option>
                   <option value="master">Master (商品・マスタデータ管理者)</option>
                   {/* AdminはSuperadminのみがSuperAdmin画面から登録する運用 */}
                   {editingUser?.role === 'admin' && (

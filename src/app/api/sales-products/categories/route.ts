@@ -18,7 +18,7 @@ async function resolveTenantId(db: any, user: any): Promise<number | null> {
 
 // 閲覧可能ロール（ロス管理画面のすべてのロール）
 function canViewCategories(role: string): boolean {
-  return ['company_loss_manager', 'area_loss_manager', 'store_loss_manager', 'admin', 'super_admin'].includes(role);
+  return ['company_loss_manager', 'area_loss_manager', 'hq_loss_viewer', 'store_loss_manager', 'admin', 'super_admin'].includes(role);
 }
 
 // 編集可能ロール（企業ロス統括管理者＋システム管理権限のみ。エリア・店舗管理者は不可）

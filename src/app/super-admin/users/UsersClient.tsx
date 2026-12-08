@@ -9,6 +9,7 @@ const ROLE_LABELS: Record<string, { label: string; color: string }> = {
   manager:       { label: 'マネージャー',   color: 'bg-cyan-100 text-cyan-700' },
   company_loss_manager: { label: '企業ロス統括管理者', color: 'bg-rose-100 text-rose-700' },
   area_loss_manager:    { label: 'エリアロス統括マネージャー', color: 'bg-sky-100 text-sky-700' },
+  hq_loss_viewer:       { label: '本部閲覧',         color: 'bg-teal-100 text-teal-800' },
   store_loss_manager:   { label: '店舗ロス管理者',   color: 'bg-orange-100 text-orange-700' },
   chef:          { label: 'シェフ',         color: 'bg-emerald-100 text-emerald-700' },
 };

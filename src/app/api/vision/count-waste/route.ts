@@ -21,6 +21,9 @@ export async function POST(req: Request) {
     if (error || !user) {
       return NextResponse.json({ error: '認証エラー：ログインし直してください。' }, { status: 401 });
     }
+    if (user.role === 'hq_loss_viewer') {
+      return NextResponse.json({ error: '本部閲覧権限ではAIカウント機能は利用できません（閲覧専用です）。' }, { status: 403 });
+    }
 
     const { imageBase64, products } = await req.json();
 

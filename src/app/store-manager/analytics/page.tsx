@@ -189,7 +189,11 @@ interface PeriodAnalyticsData {
 export default function LossAnalyticsPage() {
   const { user, stores, activeStoreId } = useAuth();
   const canSwitchStore =
-    user?.role === 'company_loss_manager' || user?.role === 'area_loss_manager' || user?.role === 'admin' || user?.role === 'super_admin';
+    user?.role === 'company_loss_manager' ||
+    user?.role === 'area_loss_manager' ||
+    user?.role === 'hq_loss_viewer' ||
+    user?.role === 'admin' ||
+    user?.role === 'super_admin';
   const canUseMultiStoreAi = canSwitchStore;
 
   // 表示モード (day | week | month | year)

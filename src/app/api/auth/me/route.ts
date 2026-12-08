@@ -51,9 +51,9 @@ export async function GET(request: NextRequest) {
           [sessionData.tenant_id]
         );
 
-    // 企業ロス統括管理者: 選択中の店舗が自社に無い／未選択なら、自社の先頭の店舗を選択中として返す
+    // 企業ロス統括管理者・本部閲覧: 選択中の店舗が自社に無い／未選択なら、自社の先頭の店舗を選択中として返す
     // （ロス管理API側 resolveLossStoreId と同じ決め方）
-    if (sessionData.role === 'company_loss_manager') {
+    if (sessionData.role === 'company_loss_manager' || sessionData.role === 'hq_loss_viewer') {
       const isOwnStore = typeof activeStoreId === 'number' && storesRes.some((s: any) => Number(s.id) === activeStoreId);
       if (!isOwnStore) {
         activeStoreId = storesRes.length > 0 ? Number(storesRes[0].id) : null;

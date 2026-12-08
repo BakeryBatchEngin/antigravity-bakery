@@ -65,6 +65,9 @@ export async function POST(req: Request) {
     if (error || !user) {
       return NextResponse.json({ error: '認証エラー' }, { status: 401 });
     }
+    if (user.role === 'hq_loss_viewer') {
+      return NextResponse.json({ error: '本部閲覧権限では店舗基礎データの保存はできません（閲覧専用です）。' }, { status: 403 });
+    }
 
     const db = await getDb(user);
     const resolved = await resolveLossStoreId(db, user);

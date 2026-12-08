@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { useAuth } from '@/contexts/AuthContext';
 import { ArrowLeft, Clock, MapPin, Save, Loader2, CheckCircle2, AlertCircle, Copy } from 'lucide-react';
 
 interface DayHours {
@@ -31,6 +32,9 @@ const DAYS_CONFIG: { key: keyof BusinessHours; label: string; badgeColor: string
 ];
 
 export default function StoreProfilePage() {
+  const { user } = useAuth();
+  const isReadOnly = user?.role === 'hq_loss_viewer';
+
   const [storeInfo, setStoreInfo] = useState<{ id: number; name: string; code: string } | null>(null);
   const [businessHours, setBusinessHours] = useState<BusinessHours>({
     mon: { open: '08:00', close: '20:00', closed: false },
@@ -72,6 +76,7 @@ export default function StoreProfilePage() {
   };
 
   const handleHoursChange = (dayKey: keyof BusinessHours, field: keyof DayHours, val: any) => {
+    if (isReadOnly) return;
     setBusinessHours(prev => ({
       ...prev,
       [dayKey]: {
@@ -83,6 +88,7 @@ export default function StoreProfilePage() {
 
   // 月曜日の設定を火曜〜金曜に一括コピー
   const copyMondayToWeekdays = () => {
+    if (isReadOnly) return;
     const mon = businessHours.mon;
     setBusinessHours(prev => ({
       ...prev,
@@ -95,6 +101,7 @@ export default function StoreProfilePage() {
   };
 
   const handleSave = async () => {
+    if (isReadOnly) return;
     setSaving(true);
     setMessage(null);
     try {
@@ -131,22 +138,33 @@ export default function StoreProfilePage() {
             <ArrowLeft className="w-5 h-5" />
           </Link>
           <div>
-            <h1 className="text-lg sm:text-xl font-bold text-gray-900">店舗基礎データ登録</h1>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-lg sm:text-xl font-bold text-gray-900">
+                {isReadOnly ? '店舗基礎データ（閲覧専用）' : '店舗基礎データ登録'}
+              </h1>
+              {isReadOnly && (
+                <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-800 border border-teal-300">
+                  閲覧専用（本部閲覧）
+                </span>
+              )}
+            </div>
             <p className="text-xs text-gray-500">
               対象店舗: <span className="font-bold text-emerald-700">{storeInfo?.name || '読込中...'}</span>
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          disabled={loading || saving}
-          onClick={handleSave}
-          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl font-bold text-sm flex items-center gap-1.5 shadow transition-colors"
-        >
-          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          <span>保存する</span>
-        </button>
+        {!isReadOnly && (
+          <button
+            type="button"
+            disabled={loading || saving}
+            onClick={handleSave}
+            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl font-bold text-sm flex items-center gap-1.5 shadow transition-colors"
+          >
+            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            <span>保存する</span>
+          </button>
+        )}
       </div>
 
       <main className="max-w-4xl mx-auto p-4 sm:p-6 space-y-6">
@@ -173,15 +191,17 @@ export default function StoreProfilePage() {
               <Clock className="w-5 h-5 text-emerald-600" />
               <h2 className="text-base sm:text-lg font-bold text-gray-900">店舗の営業時間設定</h2>
             </div>
-            <button
-              type="button"
-              onClick={copyMondayToWeekdays}
-              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors border"
-              title="月曜日の設定を火曜〜金曜に反映します"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>月曜の設定を平日（火〜金）に一括コピー</span>
-            </button>
+            {!isReadOnly && (
+              <button
+                type="button"
+                onClick={copyMondayToWeekdays}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors border"
+                title="月曜日の設定を火曜〜金曜に反映します"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>月曜の設定を平日（火〜金）に一括コピー</span>
+              </button>
+            )}
           </div>
 
           <div className="space-y-2.5">
@@ -199,12 +219,13 @@ export default function StoreProfilePage() {
                   </div>
 
                   <div className="flex items-center gap-3 flex-wrap">
-                    <label className="flex items-center gap-1.5 text-xs font-bold text-gray-600 cursor-pointer select-none">
+                    <label className={`flex items-center gap-1.5 text-xs font-bold text-gray-600 select-none ${isReadOnly ? 'cursor-default' : 'cursor-pointer'}`}>
                       <input
                         type="checkbox"
+                        disabled={isReadOnly}
                         checked={current.closed}
                         onChange={e => handleHoursChange(key, 'closed', e.target.checked)}
-                        className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                        className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 disabled:cursor-default"
                       />
                       <span>定休日 / 休業</span>
                     </label>
@@ -213,16 +234,18 @@ export default function StoreProfilePage() {
                       <div className="flex items-center gap-2">
                         <input
                           type="time"
+                          disabled={isReadOnly}
                           value={current.open}
                           onChange={e => handleHoursChange(key, 'open', e.target.value)}
-                          className="px-2.5 py-1.5 border rounded-lg text-sm font-bold bg-gray-50 text-gray-900 focus:ring-2 focus:ring-emerald-500"
+                          className="px-2.5 py-1.5 border rounded-lg text-sm font-bold bg-gray-50 text-gray-900 focus:ring-2 focus:ring-emerald-500 disabled:opacity-90 disabled:cursor-default"
                         />
                         <span className="text-gray-400 font-bold">〜</span>
                         <input
                           type="time"
+                          disabled={isReadOnly}
                           value={current.close}
                           onChange={e => handleHoursChange(key, 'close', e.target.value)}
-                          className="px-2.5 py-1.5 border rounded-lg text-sm font-bold bg-gray-50 text-gray-900 focus:ring-2 focus:ring-emerald-500"
+                          className="px-2.5 py-1.5 border rounded-lg text-sm font-bold bg-gray-50 text-gray-900 focus:ring-2 focus:ring-emerald-500 disabled:opacity-90 disabled:cursor-default"
                         />
                       </div>
                     )}
@@ -249,10 +272,15 @@ export default function StoreProfilePage() {
           <div>
             <textarea
               rows={5}
+              readOnly={isReadOnly}
               value={locationCharacteristics}
-              onChange={e => setLocationCharacteristics(e.target.value)}
-              placeholder="例: ビジネス街の駅直結ビルに位置し、朝7:30〜9:00の通勤時間帯と夕方17:30〜19:00の帰宅時間帯に客足が集中します。オフィス勤務の会社員やOLが多く、ランチ用の惣菜パンや手土産用の焼き菓子の需要が高いです。夏休み期間や連休は周辺のオフィス人口が減るため客数が2〜3割落ちる傾向があります。"
-              className="w-full p-3.5 border rounded-xl text-sm bg-gray-50 text-gray-900 focus:ring-2 focus:ring-emerald-500 focus:bg-white transition-all leading-relaxed"
+              onChange={e => !isReadOnly && setLocationCharacteristics(e.target.value)}
+              placeholder={
+                isReadOnly
+                  ? '（立地条件・客層の特徴は未登録です）'
+                  : '例: ビジネス街の駅直結ビルに位置し、朝7:30〜9:00の通勤時間帯と夕方17:30〜19:00の帰宅時間帯に客足が集中します。オフィス勤務の会社員やOLが多く、ランチ用の惣菜パンや手土産用の焼き菓子の需要が高いです。夏休み期間や連休は周辺のオフィス人口が減るため客数が2〜3割落ちる傾向があります。'
+              }
+              className="w-full p-3.5 border rounded-xl text-sm bg-gray-50 text-gray-900 focus:ring-2 focus:ring-emerald-500 focus:bg-white transition-all leading-relaxed read-only:focus:ring-0 read-only:focus:bg-gray-50"
             />
           </div>
           <p className="text-xs text-gray-400">

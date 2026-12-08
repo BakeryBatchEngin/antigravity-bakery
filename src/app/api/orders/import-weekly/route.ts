@@ -16,6 +16,9 @@ export async function POST(req: Request) {
     if (error || !user) {
       return NextResponse.json({ error: '認証エラー：ログイン情報が見つかりません。' }, { status: 401 });
     }
+    if (user.role === 'hq_loss_viewer') {
+      return NextResponse.json({ error: '本部閲覧権限ではオーダー表の一括読込は利用できません。' }, { status: 403 });
+    }
 
     const formData = await req.formData();
     const file = formData.get('file') as File;

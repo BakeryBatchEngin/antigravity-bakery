@@ -355,59 +355,85 @@ export default function Home() {
         </>
       )}
 
-      {/* ===== 店舗ロス管理者・企業ロス統括管理者・エリアロス統括マネージャー向けメニュー ===== */}
-      {(role === 'store_loss_manager' || role === 'company_loss_manager' || role === 'area_loss_manager') && (
+      {/* ===== 店舗ロス管理者・企業ロス統括管理者・エリアロス統括マネージャー・本部閲覧向けメニュー ===== */}
+      {(role === 'store_loss_manager' || role === 'company_loss_manager' || role === 'area_loss_manager' || role === 'hq_loss_viewer') && (
         <>
           <div className="text-center mb-4">
             <h2 className="text-3xl font-bold text-slate-800 dark:text-slate-100">
               Welcome, {user.displayName}
             </h2>
             <p className="text-slate-500 mt-2">
-              Role: <span className="uppercase font-bold">{role}</span>
+              Role:{' '}
+              <span className="font-bold">
+                {role === 'hq_loss_viewer' ? '本部閲覧（全店データ閲覧・実績解析・AI分析）' : role.toUpperCase()}
+              </span>
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6 w-full max-w-6xl mt-4">
+            {/* 実績解析（本部閲覧は先頭でアクセスしやすくしつつ、他ロールも従来通り） */}
+            {role === 'hq_loss_viewer' && (
+              <Link 
+                href="/store-manager/analytics" 
+                className="flex flex-col items-center justify-center p-10 bg-white dark:bg-slate-800 rounded-2xl shadow-lg border-2 border-transparent hover:border-purple-500 transition-all group"
+              >
+                <span className="text-5xl mb-4 group-hover:scale-110 transition-transform drop-shadow-sm">📊</span>
+                <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-100">実績解析・AI分析</h3>
+                <p className="text-slate-500 dark:text-slate-400 mt-2 text-center text-lg">全店合算・店舗別の売上・ロス解析とAIチャット</p>
+              </Link>
+            )}
+
             <Link 
               href="/store-manager/waste" 
               className="flex flex-col items-center justify-center p-10 bg-white dark:bg-slate-800 rounded-2xl shadow-lg border-2 border-transparent hover:border-blue-500 transition-all group"
             >
               <span className="text-5xl mb-4 group-hover:scale-110 transition-transform drop-shadow-sm">📸</span>
-              <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-100">ロスパン登録 (AI)</h3>
-              <p className="text-slate-500 dark:text-slate-400 mt-2 text-center text-lg">カメラで棚を撮影してロスをカウント</p>
+              <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-100">
+                {role === 'hq_loss_viewer' ? 'ロスパン登録（閲覧）' : 'ロスパン登録 (AI)'}
+              </h3>
+              <p className="text-slate-500 dark:text-slate-400 mt-2 text-center text-lg">
+                {role === 'hq_loss_viewer'
+                  ? '各店舗のロス数・完売時間記録を確認（閲覧専用）'
+                  : 'カメラで棚を撮影してロスをカウント'}
+              </p>
             </Link>
             
-            <div className="flex flex-col items-center justify-center p-10 bg-white dark:bg-slate-800 rounded-2xl shadow-lg border-2 border-transparent hover:border-emerald-500 transition-all group cursor-pointer" onClick={() => !isImporting && excelInputRef.current?.click()}>
-              <input 
-                type="file"
-                accept=".xlsx, .xls"
-                ref={excelInputRef}
-                className="hidden"
-                onChange={handleExcelUpload}
-              />
-              {isImporting ? (
-                <>
-                  <Loader2 className="w-12 h-12 mb-4 animate-spin text-emerald-500" />
-                  <h3 className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">読込中...</h3>
-                </>
-              ) : (
-                <>
-                  <span className="text-5xl mb-4 group-hover:scale-110 transition-transform drop-shadow-sm">📥</span>
-                  <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-100">オーダー表 一括読込</h3>
-                  <p className="text-slate-500 dark:text-slate-400 mt-2 text-center text-lg">販売商品マスタ登録済みの発注を取込（登録前に内容を確認）</p>
-                </>
-              )}
-            </div>
+            {/* オーダー表 一括読込：本部閲覧では非表示 */}
+            {role !== 'hq_loss_viewer' && (
+              <div className="flex flex-col items-center justify-center p-10 bg-white dark:bg-slate-800 rounded-2xl shadow-lg border-2 border-transparent hover:border-emerald-500 transition-all group cursor-pointer" onClick={() => !isImporting && excelInputRef.current?.click()}>
+                <input 
+                  type="file"
+                  accept=".xlsx, .xls"
+                  ref={excelInputRef}
+                  className="hidden"
+                  onChange={handleExcelUpload}
+                />
+                {isImporting ? (
+                  <>
+                    <Loader2 className="w-12 h-12 mb-4 animate-spin text-emerald-500" />
+                    <h3 className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">読込中...</h3>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-5xl mb-4 group-hover:scale-110 transition-transform drop-shadow-sm">📥</span>
+                    <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-100">オーダー表 一括読込</h3>
+                    <p className="text-slate-500 dark:text-slate-400 mt-2 text-center text-lg">販売商品マスタ登録済みの発注を取込（登録前に内容を確認）</p>
+                  </>
+                )}
+              </div>
+            )}
 
-            {/* 実績解析（日次） */}
-            <Link 
-              href="/store-manager/analytics" 
-              className="flex flex-col items-center justify-center p-10 bg-white dark:bg-slate-800 rounded-2xl shadow-lg border-2 border-transparent hover:border-purple-500 transition-all group"
-            >
-              <span className="text-5xl mb-4 group-hover:scale-110 transition-transform drop-shadow-sm">📊</span>
-              <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-100">実績解析</h3>
-              <p className="text-slate-500 dark:text-slate-400 mt-2 text-center text-lg">販売・ロス・試食とAI分析・完売グラフ</p>
-            </Link>
+            {/* 実績解析（通常ロール向け位置） */}
+            {role !== 'hq_loss_viewer' && (
+              <Link 
+                href="/store-manager/analytics" 
+                className="flex flex-col items-center justify-center p-10 bg-white dark:bg-slate-800 rounded-2xl shadow-lg border-2 border-transparent hover:border-purple-500 transition-all group"
+              >
+                <span className="text-5xl mb-4 group-hover:scale-110 transition-transform drop-shadow-sm">📊</span>
+                <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-100">実績解析</h3>
+                <p className="text-slate-500 dark:text-slate-400 mt-2 text-center text-lg">販売・ロス・試食とAI分析・完売グラフ</p>
+              </Link>
+            )}
 
             {/* 店舗基礎データ設定 */}
             <Link 
@@ -415,26 +441,30 @@ export default function Home() {
               className="flex flex-col items-center justify-center p-10 bg-white dark:bg-slate-800 rounded-2xl shadow-lg border-2 border-transparent hover:border-amber-500 transition-all group"
             >
               <span className="text-5xl mb-4 group-hover:scale-110 transition-transform drop-shadow-sm">🏪</span>
-              <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-100">店舗基礎データ</h3>
-              <p className="text-slate-500 dark:text-slate-400 mt-2 text-center text-lg">曜日別営業時間と立地条件・特徴の登録</p>
+              <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-100">
+                {role === 'hq_loss_viewer' ? '店舗基礎データ（閲覧）' : '店舗基礎データ'}
+              </h3>
+              <p className="text-slate-500 dark:text-slate-400 mt-2 text-center text-lg">
+                {role === 'hq_loss_viewer'
+                  ? '各店舗の曜日別営業時間と立地特徴を確認（閲覧専用）'
+                  : '曜日別営業時間と立地条件・特徴の登録'}
+              </p>
             </Link>
 
-            {(role === 'company_loss_manager' || role === 'area_loss_manager' || role === 'store_loss_manager') && (
-              <Link
-                href="/store-manager/products"
-                className="flex flex-col items-center justify-center p-10 bg-white dark:bg-slate-800 rounded-2xl shadow-lg border-2 border-transparent hover:border-rose-500 transition-all group"
-              >
-                <span className="text-5xl mb-4 group-hover:scale-110 transition-transform drop-shadow-sm">🏷️</span>
-                <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-100">
-                  {role === 'store_loss_manager' ? '販売商品マスタ' : '販売商品マスタ設定'}
-                </h3>
-                <p className="text-slate-500 dark:text-slate-400 mt-2 text-center text-lg">
-                  {role === 'company_loss_manager'
-                    ? '商品コード・価格・カテゴリー・特性の管理'
-                    : '商品コード・価格・カテゴリー・特性の閲覧・ダウンロード'}
-                </p>
-              </Link>
-            )}
+            <Link
+              href="/store-manager/products"
+              className="flex flex-col items-center justify-center p-10 bg-white dark:bg-slate-800 rounded-2xl shadow-lg border-2 border-transparent hover:border-rose-500 transition-all group"
+            >
+              <span className="text-5xl mb-4 group-hover:scale-110 transition-transform drop-shadow-sm">🏷️</span>
+              <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-100">
+                {role === 'store_loss_manager' || role === 'hq_loss_viewer' ? '販売商品マスタ（閲覧）' : '販売商品マスタ設定'}
+              </h3>
+              <p className="text-slate-500 dark:text-slate-400 mt-2 text-center text-lg">
+                {role === 'company_loss_manager'
+                  ? '商品コード・価格・カテゴリー・特性の管理'
+                  : '商品コード・価格・原価・カテゴリーの閲覧・ダウンロード'}
+              </p>
+            </Link>
           </div>
         </>
       )}

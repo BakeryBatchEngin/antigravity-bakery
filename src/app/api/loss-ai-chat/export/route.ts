@@ -3,7 +3,7 @@ import ExcelJS from 'exceljs';
 import { getSessionUser } from '@/lib/session';
 
 // このAIチャットを使えるロール
-const ALLOWED_ROLES = ['company_loss_manager', 'area_loss_manager', 'admin', 'super_admin'];
+const ALLOWED_ROLES = ['company_loss_manager', 'area_loss_manager', 'hq_loss_viewer', 'admin', 'super_admin'];
 const MAX_ROWS = 5000;
 const MAX_COLUMNS = 40;
 

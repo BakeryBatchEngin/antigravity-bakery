@@ -12,7 +12,13 @@ import { cookies } from 'next/headers';
 import type { SessionUser } from '@/lib/session';
 
 // ヘッダーで店舗を切り替えられるロール
-export const STORE_SWITCHABLE_ROLES = ['company_loss_manager', 'area_loss_manager', 'admin', 'super_admin'];
+export const STORE_SWITCHABLE_ROLES = [
+  'company_loss_manager',
+  'area_loss_manager',
+  'hq_loss_viewer',
+  'admin',
+  'super_admin',
+];
 
 type Db = { get: Function; all: Function };
 

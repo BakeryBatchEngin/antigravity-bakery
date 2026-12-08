@@ -488,8 +488,13 @@ export async function POST(request: Request) {
         maxAge: 60 * 60 * 24 * 30,
         sameSite: 'lax',
       });
-    } else if (user.role === 'admin' || user.role === 'master') {
-      // Admin/Master の場合は自テナントの最初の店舗をデフォルトにセット
+    } else if (
+      user.role === 'admin' ||
+      user.role === 'master' ||
+      user.role === 'company_loss_manager' ||
+      user.role === 'hq_loss_viewer'
+    ) {
+      // Admin / Master / 企業ロス統括管理者 / 本部閲覧 の場合は自テナントの最初の店舗をデフォルトにセット
       const storeQuery = user.tenant_id
         ? `SELECT id FROM stores WHERE tenant_id = ${user.tenant_id} ORDER BY store_code ASC LIMIT 1`
         : `SELECT id FROM stores ORDER BY store_code ASC LIMIT 1`;

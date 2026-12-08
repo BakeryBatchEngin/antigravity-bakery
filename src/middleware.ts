@@ -45,6 +45,18 @@ const ROLE_ACCESS = {
     '/api/loss-analytics',
     '/api/loss-ai-chat',
   ],
+  hq_loss_viewer: [
+    '/store-manager/waste',
+    '/store-manager/profile',
+    '/store-manager/analytics',
+    '/store-manager/products',
+    '/store-manager/ai-assistant',
+    '/api/waste/targets',
+    '/api/sales-products',
+    '/api/store-profile',
+    '/api/loss-analytics',
+    '/api/loss-ai-chat',
+  ],
   tokyo_store: [
     '/xmas',
     '/api/xmas',

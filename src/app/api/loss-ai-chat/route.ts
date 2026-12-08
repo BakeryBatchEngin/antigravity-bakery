@@ -11,7 +11,7 @@ import {
 } from '@/lib/lossAiChat';
 
 // このAIチャットを使えるロール（店舗ロス管理者は対象外）
-const ALLOWED_ROLES = ['company_loss_manager', 'area_loss_manager', 'admin', 'super_admin'];
+const ALLOWED_ROLES = ['company_loss_manager', 'area_loss_manager', 'hq_loss_viewer', 'admin', 'super_admin'];
 
 const MAX_RESULT_ROWS = 1000; // 画面・Excelに返す最大行数
 const MAX_QUERY_LOOPS = 4; // 1回の質問でAIが検索できる最大回数
@@ -23,6 +23,7 @@ type ResultTable = { columns: string[]; rows: any[][]; totalRows: number; trunca
 const ROLE_LABELS: Record<string, string> = {
   company_loss_manager: '企業ロス統括管理者',
   area_loss_manager: 'エリアロス統括管理者',
+  hq_loss_viewer: '本部閲覧',
   admin: '管理者',
   super_admin: 'システム管理者',
 };

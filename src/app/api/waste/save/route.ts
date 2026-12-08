@@ -9,6 +9,9 @@ export async function POST(req: Request) {
     if (error || !user) {
       return NextResponse.json({ error: '認証エラー：ログイン情報が見つかりません。' }, { status: 401 });
     }
+    if (user.role === 'hq_loss_viewer') {
+      return NextResponse.json({ error: '本部閲覧権限ではロス記録の保存はできません（閲覧専用です）。' }, { status: 403 });
+    }
 
     const { targetDate, records, imageBase64 } = await req.json();
 

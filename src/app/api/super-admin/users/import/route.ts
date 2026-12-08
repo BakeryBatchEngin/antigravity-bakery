@@ -41,12 +41,13 @@ function normalizeRole(raw: string): string | null {
   // 直接マッチ
   const validRoles = [
     'chef', 'manager', 'master', 'admin', 'super_admin',
-    'store_loss_manager', 'company_loss_manager', 'area_loss_manager',
+    'store_loss_manager', 'company_loss_manager', 'area_loss_manager', 'hq_loss_viewer',
     'tokyo_store', 'regional_store', 'xmas_factory', 'xmas_headquarters', 'xmas_manager'
   ];
   if (validRoles.includes(s)) return s;
 
-  // 日本語表記のマッピング
+  // 日本語表記のマッピング（「本部閲覧」はクリスマス用「本部」より先に判定）
+  if (s.includes('本部閲覧') || s.includes('役員') || s === 'hq_loss_viewer') return 'hq_loss_viewer';
   if (s.includes('エリアロス') || s.includes('エリア統括') || s === 'area_loss_manager') return 'area_loss_manager';
   if (s.includes('企業ロス') || s.includes('ロス統括')) return 'company_loss_manager';
   if (s.includes('店舗ロス') || s.includes('ロス管理')) return 'store_loss_manager';

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Camera, Save, Loader2, AlertCircle, MessageSquare, X, PlusCircle, RefreshCw, Sparkles } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
 import { getCategoryStyle, createCategoryComparator } from '@/lib/productCategories';
 
 interface Product {
@@ -95,6 +96,9 @@ const RepeatButton: React.FC<RepeatButtonProps> = ({ onAction, className, childr
 };
 
 export default function WasteCountPage() {
+  const { user } = useAuth();
+  const isReadOnly = user?.role === 'hq_loss_viewer';
+
   const [products, setProducts] = useState<Product[]>([]);
   const [records, setRecords] = useState<WasteRecord[]>([]);
   const [targetDate, setTargetDate] = useState<string>(() => {
@@ -238,6 +242,7 @@ export default function WasteCountPage() {
 
   // カメラ起動トリガー（上書きモード or 追加合算モード）
   const triggerCamera = (mode: 'overwrite' | 'add') => {
+    if (isReadOnly) return;
     setCaptureMode(mode);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -358,6 +363,7 @@ export default function WasteCountPage() {
 
   // レコードの更新（商品コード基準で更新し、並び順変更時の誤編集を防止）
   const handleRecordChange = (productCode: string, field: keyof WasteRecord, value: any) => {
+    if (isReadOnly) return;
     setRecords(prev =>
       prev.map(rec => (rec.productCode === productCode ? { ...rec, [field]: value } : rec))
     );
@@ -365,6 +371,7 @@ export default function WasteCountPage() {
 
   // ロス数の増減（長押し連続実行時も「最終入荷数 − 試食数」の上限を超えないよう安全にクランプ）
   const adjustWasteCount = (productCode: string, delta: number) => {
+    if (isReadOnly) return;
     setRecords(prev =>
       prev.map(rec => {
         if (rec.productCode !== productCode) return rec;
@@ -380,6 +387,7 @@ export default function WasteCountPage() {
 
   // ロス数の直接数値入力（上限を超えた入力は自動制限）
   const setWasteCountClamped = (productCode: string, nextVal: number) => {
+    if (isReadOnly) return;
     setRecords(prev =>
       prev.map(rec => {
         if (rec.productCode !== productCode) return rec;
@@ -393,6 +401,7 @@ export default function WasteCountPage() {
 
   // 納品差異の増減（最終入荷数がマイナスにならないよう -orderQuantity を下限にガード）
   const adjustDeliveryDiff = (productCode: string, delta: number) => {
+    if (isReadOnly) return;
     setRecords(prev =>
       prev.map(rec => {
         if (rec.productCode !== productCode) return rec;
@@ -521,6 +530,7 @@ export default function WasteCountPage() {
 
   // データの保存
   const handleSave = async () => {
+    if (isReadOnly) return;
     // 保存前チェック：ロス数＋試食数が最終入荷数を超過している商品がある場合は保存をブロック
     if (overLimitRecords.length > 0) {
       const summaryNames = overLimitRecords
@@ -574,9 +584,18 @@ export default function WasteCountPage() {
     <div className="min-h-screen bg-gray-50 pb-24 -mx-4 -mt-4 sm:-mx-6 sm:-mt-6 lg:-mx-8 lg:-mt-8">
       {/* 画面ヘッダー */}
       <div className="bg-white border-b px-3 sm:px-4 py-3 shadow-sm sticky top-0 z-10 flex items-center justify-between gap-2">
-        <h1 className="text-base sm:text-xl font-bold text-gray-800 truncate">ロス数完売時間入力</h1>
+        <div className="flex items-center gap-2 min-w-0">
+          <h1 className="text-base sm:text-xl font-bold text-gray-800 truncate">
+            {isReadOnly ? 'ロス数完売時間（閲覧専用）' : 'ロス数完売時間入力'}
+          </h1>
+          {isReadOnly && (
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 border border-teal-300 whitespace-nowrap flex-shrink-0">
+              本部閲覧
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
-          {isDirty && (
+          {!isReadOnly && isDirty && (
             <span className="text-[11px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-amber-600 animate-ping"></span>
               未保存
@@ -612,7 +631,16 @@ export default function WasteCountPage() {
       </div>
 
       <main className="max-w-4xl mx-auto p-3 sm:p-4 space-y-4">
-        {/* カメラ撮影エリア */}
+        {/* 本部閲覧モード案内バナー */}
+        {isReadOnly ? (
+          <div className="bg-teal-50 border border-teal-200 text-teal-900 px-4 py-3 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 shadow-2xs">
+            <span>👁️</span>
+            <span>
+              本部閲覧モード（閲覧専用）です。ヘッダーの「🏪 店舗」切替や右上の日付ボタンから、各店舗のロス・試食・完売時間の記録を確認できます（編集・保存はできません）。
+            </span>
+          </div>
+        ) : (
+        /* カメラ撮影エリア */
         <div className="bg-white p-4 rounded-xl shadow-sm text-center space-y-3">
           <input
             type="file"
@@ -694,6 +722,7 @@ export default function WasteCountPage() {
             </div>
           )}
         </div>
+        )}
 
         {/* メッセージ表示 */}
         {message && (
@@ -781,24 +810,26 @@ export default function WasteCountPage() {
                       </span>
                     )}
 
-                    {/* 納品差異ステッパー［ー］［＋］ */}
-                    <div className="flex items-center gap-0.5">
-                      <RepeatButton
-                        disabled={isDeliveryAtMin}
-                        onAction={() => adjustDeliveryDiff(record.productCode, -1)}
-                        className="h-6 w-6 sm:h-7 sm:w-7 rounded-md bg-purple-100 hover:bg-purple-200 active:bg-purple-300 text-purple-900 font-black text-[11px] sm:text-xs flex items-center justify-center border border-purple-300"
-                        ariaLabel="納品数を1減らす"
-                      >
-                        ー
-                      </RepeatButton>
-                      <RepeatButton
-                        onAction={() => adjustDeliveryDiff(record.productCode, 1)}
-                        className="h-6 w-6 sm:h-7 sm:w-7 rounded-md bg-purple-100 hover:bg-purple-200 active:bg-purple-300 text-purple-900 font-black text-[11px] sm:text-xs flex items-center justify-center border border-purple-300"
-                        ariaLabel="納品数を1増やす"
-                      >
-                        ＋
-                      </RepeatButton>
-                    </div>
+                    {/* 納品差異ステッパー［ー］［＋］（閲覧専用時は非表示） */}
+                    {!isReadOnly && (
+                      <div className="flex items-center gap-0.5">
+                        <RepeatButton
+                          disabled={isDeliveryAtMin}
+                          onAction={() => adjustDeliveryDiff(record.productCode, -1)}
+                          className="h-6 w-6 sm:h-7 sm:w-7 rounded-md bg-purple-100 hover:bg-purple-200 active:bg-purple-300 text-purple-900 font-black text-[11px] sm:text-xs flex items-center justify-center border border-purple-300"
+                          ariaLabel="納品数を1減らす"
+                        >
+                          ー
+                        </RepeatButton>
+                        <RepeatButton
+                          onAction={() => adjustDeliveryDiff(record.productCode, 1)}
+                          className="h-6 w-6 sm:h-7 sm:w-7 rounded-md bg-purple-100 hover:bg-purple-200 active:bg-purple-300 text-purple-900 font-black text-[11px] sm:text-xs flex items-center justify-center border border-purple-300"
+                          ariaLabel="納品数を1増やす"
+                        >
+                          ＋
+                        </RepeatButton>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -809,31 +840,33 @@ export default function WasteCountPage() {
                     {/* 完売時間ボタン */}
                     <button
                       type="button"
-                      onClick={() => openTimeModal(record.productCode)}
-                      className={`h-7 px-1.5 sm:px-2 rounded-md text-[10px] sm:text-xs font-bold shadow-2xs flex items-center gap-0.5 transition-colors whitespace-nowrap ${
+                      disabled={isReadOnly}
+                      onClick={() => !isReadOnly && openTimeModal(record.productCode)}
+                      className={`h-7 px-1.5 sm:px-2 rounded-md text-[10px] sm:text-xs font-bold shadow-2xs flex items-center gap-0.5 transition-colors whitespace-nowrap disabled:cursor-default ${
                         record.soldOutTime
-                          ? 'bg-orange-500 hover:bg-orange-600 text-white font-black'
-                          : 'bg-orange-50 hover:bg-orange-100 text-orange-900 border border-orange-300'
+                          ? 'bg-orange-500 hover:bg-orange-600 disabled:hover:bg-orange-500 text-white font-black'
+                          : 'bg-orange-50 hover:bg-orange-100 disabled:opacity-60 text-orange-900 border border-orange-300'
                       }`}
-                      title="完売時間を設定"
+                      title={isReadOnly ? '完売時間（閲覧専用）' : '完売時間を設定'}
                     >
                       <span className="text-xs">⏰</span>
-                      <span>{record.soldOutTime || '完売時間'}</span>
+                      <span>{record.soldOutTime || (isReadOnly ? '完売未設定' : '完売時間')}</span>
                     </button>
 
                     {/* 試食ボタン */}
                     <button
                       type="button"
-                      onClick={() => openSampleModal(record.productCode)}
-                      className={`h-7 px-1.5 sm:px-2 rounded-md text-[10px] sm:text-xs font-bold shadow-2xs flex items-center gap-0.5 transition-colors whitespace-nowrap ${
+                      disabled={isReadOnly}
+                      onClick={() => !isReadOnly && openSampleModal(record.productCode)}
+                      className={`h-7 px-1.5 sm:px-2 rounded-md text-[10px] sm:text-xs font-bold shadow-2xs flex items-center gap-0.5 transition-colors whitespace-nowrap disabled:cursor-default ${
                         (record.sampleCount || 0) > 0
-                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white font-black'
-                          : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300'
+                          ? 'bg-emerald-600 hover:bg-emerald-700 disabled:hover:bg-emerald-600 text-white font-black'
+                          : 'bg-emerald-50 hover:bg-emerald-100 disabled:opacity-60 text-emerald-900 border border-emerald-300'
                       }`}
-                      title="試食数を設定"
+                      title={isReadOnly ? '試食数（閲覧専用）' : '試食数を設定'}
                     >
                       <span>🍴</span>
-                      <span>{(record.sampleCount || 0) > 0 ? `試食: ${record.sampleCount}` : '試食'}</span>
+                      <span>{(record.sampleCount || 0) > 0 ? `試食: ${record.sampleCount}` : (isReadOnly ? '試食: 0' : '試食')}</span>
                     </button>
 
                     {/* ロス数: [ 0 ] 個 [ー] [＋] */}
@@ -844,8 +877,10 @@ export default function WasteCountPage() {
                           type="text"
                           inputMode="numeric"
                           pattern="[0-9]*"
+                          readOnly={isReadOnly}
                           value={record.wasteCount}
                           onChange={e => {
+                            if (isReadOnly) return;
                             const val = e.target.value.replace(/[^0-9]/g, '');
                             setWasteCountClamped(record.productCode, val === '' ? 0 : parseInt(val, 10));
                           }}
@@ -853,48 +888,52 @@ export default function WasteCountPage() {
                         />
                         <span className="text-[10px] sm:text-xs font-semibold text-gray-500 ml-0.5">個</span>
                       </div>
-                      <div className="flex items-center gap-0.5">
-                        <RepeatButton
-                          disabled={record.wasteCount <= 0}
-                          onAction={() => adjustWasteCount(record.productCode, -1)}
-                          className="h-8 sm:h-9 w-7 sm:w-8 rounded-md bg-blue-100 hover:bg-blue-200 active:bg-blue-300 text-blue-900 font-black text-sm flex items-center justify-center border border-blue-300"
-                          ariaLabel="ロス数を1減らす"
-                        >
-                          ー
-                        </RepeatButton>
-                        <RepeatButton
-                          disabled={isWasteAtMax}
-                          onAction={() => adjustWasteCount(record.productCode, 1)}
-                          className="h-8 sm:h-9 w-7 sm:w-8 rounded-md bg-blue-100 hover:bg-blue-200 active:bg-blue-300 text-blue-900 font-black text-sm flex items-center justify-center border border-blue-300"
-                          ariaLabel="ロス数を1増やす"
-                        >
-                          ＋
-                        </RepeatButton>
-                      </div>
+                      {!isReadOnly && (
+                        <div className="flex items-center gap-0.5">
+                          <RepeatButton
+                            disabled={record.wasteCount <= 0}
+                            onAction={() => adjustWasteCount(record.productCode, -1)}
+                            className="h-8 sm:h-9 w-7 sm:w-8 rounded-md bg-blue-100 hover:bg-blue-200 active:bg-blue-300 text-blue-900 font-black text-sm flex items-center justify-center border border-blue-300"
+                            ariaLabel="ロス数を1減らす"
+                          >
+                            ー
+                          </RepeatButton>
+                          <RepeatButton
+                            disabled={isWasteAtMax}
+                            onAction={() => adjustWasteCount(record.productCode, 1)}
+                            className="h-8 sm:h-9 w-7 sm:w-8 rounded-md bg-blue-100 hover:bg-blue-200 active:bg-blue-300 text-blue-900 font-black text-sm flex items-center justify-center border border-blue-300"
+                            ariaLabel="ロス数を1増やす"
+                          >
+                            ＋
+                          </RepeatButton>
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  {/* 右端ブロック: [コメント] [クリア] */}
-                  <div className="flex items-center gap-1 ml-auto flex-shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => openCommentModal(record.productCode)}
-                      className={`h-7 px-2 rounded-md text-[10px] sm:text-xs font-bold shadow-2xs text-white transition-colors flex items-center justify-center gap-0.5 whitespace-nowrap ${
-                        record.comment ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-orange-500 hover:bg-orange-600'
-                      }`}
-                    >
-                      {record.comment && <span className="text-[9px]">✓</span>}
-                      <span>コメント</span>
-                    </button>
+                  {/* 右端ブロック: [コメント] [クリア]（閲覧専用時は非表示） */}
+                  {!isReadOnly && (
+                    <div className="flex items-center gap-1 ml-auto flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openCommentModal(record.productCode)}
+                        className={`h-7 px-2 rounded-md text-[10px] sm:text-xs font-bold shadow-2xs text-white transition-colors flex items-center justify-center gap-0.5 whitespace-nowrap ${
+                          record.comment ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-orange-500 hover:bg-orange-600'
+                        }`}
+                      >
+                        {record.comment && <span className="text-[9px]">✓</span>}
+                        <span>コメント</span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => clearRecord(record.productCode)}
-                      className="h-7 px-2 rounded-md text-[10px] sm:text-xs font-bold shadow-2xs bg-blue-600 hover:bg-blue-700 text-white transition-colors whitespace-nowrap"
-                    >
-                      クリア
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() => clearRecord(record.productCode)}
+                        className="h-7 px-2 rounded-md text-[10px] sm:text-xs font-bold shadow-2xs bg-blue-600 hover:bg-blue-700 text-white transition-colors whitespace-nowrap"
+                      >
+                        クリア
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* 上限超過時の赤警告バー */}
@@ -920,36 +959,46 @@ export default function WasteCountPage() {
         </div>
       </main>
 
-      {/* 画面下部固定の保存ボタンバー */}
+      {/* 画面下部固定の保存ボタンバー（閲覧専用時はステータスのみ表示） */}
       <div className="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-sm border-t p-3 z-20 shadow-lg">
         <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 flex-wrap text-xs sm:text-sm text-gray-600">
             <span>登録件数: <span className="font-bold text-gray-900">{records.length}</span> 品目</span>
-            {overLimitRecords.length > 0 && (
-              <span className="text-red-800 font-bold bg-red-100 border border-red-300 px-2 py-0.5 rounded-md text-[11px] sm:text-xs">
-                ⚠️ 上限超過: {overLimitRecords.length}品目
+            {isReadOnly ? (
+              <span className="text-teal-800 font-bold bg-teal-50 border border-teal-200 px-2.5 py-0.5 rounded-md text-[11px] sm:text-xs">
+                👁️ 閲覧専用モード（本部閲覧）
               </span>
-            )}
-            {isDirty && overLimitRecords.length === 0 && (
-              <span className="text-amber-800 font-bold bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md text-[11px] sm:text-xs">
-                ● 未保存の変更あり
-              </span>
+            ) : (
+              <>
+                {overLimitRecords.length > 0 && (
+                  <span className="text-red-800 font-bold bg-red-100 border border-red-300 px-2 py-0.5 rounded-md text-[11px] sm:text-xs">
+                    ⚠️ 上限超過: {overLimitRecords.length}品目
+                  </span>
+                )}
+                {isDirty && overLimitRecords.length === 0 && (
+                  <span className="text-amber-800 font-bold bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md text-[11px] sm:text-xs">
+                    ● 未保存の変更あり
+                  </span>
+                )}
+              </>
             )}
           </div>
-          <button
-            onClick={handleSave}
-            disabled={isSaving || records.length === 0}
-            className={`py-3 px-8 rounded-xl font-bold flex items-center justify-center gap-2 shadow-md disabled:opacity-50 transition-colors text-base text-white ${
-              overLimitRecords.length > 0
-                ? 'bg-red-600 hover:bg-red-700 active:bg-red-800 ring-2 ring-red-300'
-                : isDirty
-                ? 'bg-amber-600 hover:bg-amber-700 active:bg-amber-800 ring-2 ring-amber-300'
-                : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800'
-            }`}
-          >
-            {isSaving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}
-            {isSaving ? '店舗データ保存中...' : '店舗データを保存する'}
-          </button>
+          {!isReadOnly && (
+            <button
+              onClick={handleSave}
+              disabled={isSaving || records.length === 0}
+              className={`py-3 px-8 rounded-xl font-bold flex items-center justify-center gap-2 shadow-md disabled:opacity-50 transition-colors text-base text-white ${
+                overLimitRecords.length > 0
+                  ? 'bg-red-600 hover:bg-red-700 active:bg-red-800 ring-2 ring-red-300'
+                  : isDirty
+                  ? 'bg-amber-600 hover:bg-amber-700 active:bg-amber-800 ring-2 ring-amber-300'
+                  : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800'
+              }`}
+            >
+              {isSaving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}
+              {isSaving ? '店舗データ保存中...' : '店舗データを保存する'}
+            </button>
+          )}
         </div>
       </div>
 

@@ -53,7 +53,8 @@ export default function SalesProductsMasterPage() {
   const { user } = useAuth();
   const isStoreManager = user?.role === 'store_loss_manager';
   const isAreaManager = user?.role === 'area_loss_manager';
-  const isReadOnly = isStoreManager || isAreaManager;
+  const isHqViewer = user?.role === 'hq_loss_viewer';
+  const isReadOnly = isStoreManager || isAreaManager || isHqViewer;
   // カテゴリー編集モードは企業ロス統括管理者（およびシステム管理権限）のみ許可
   const canEditCategories =
     user?.role === 'company_loss_manager' || user?.role === 'admin' || user?.role === 'super_admin';
@@ -473,6 +474,11 @@ export default function SalesProductsMasterPage() {
                     閲覧専用モード（エリアロス統括マネージャー）
                   </span>
                 )}
+                {isHqViewer && (
+                  <span className="text-xs font-bold px-2.5 py-0.5 bg-teal-100 text-teal-800 rounded-full border border-teal-300">
+                    閲覧・ダウンロード専用（本部閲覧）
+                  </span>
+                )}
                 {isStoreManager && (
                   <span className="text-xs font-bold px-2.5 py-0.5 bg-amber-100 text-amber-800 rounded-full border border-amber-300">
                     閲覧・ダウンロード専用（店舗管理者）
@@ -482,7 +488,7 @@ export default function SalesProductsMasterPage() {
             </div>
             <p className="text-xs sm:text-sm text-slate-500 mt-1.5 ml-8">
               {isReadOnly
-                ? `${isStoreManager ? '店舗管理者' : 'エリアロス統括マネージャー'}権限のため、販売商品マスタは閲覧・Excel出力（ダウンロード）のみ可能です。（新規登録・編集・削除は企業ロス統括管理者または管理者のみ実行できます）`
+                ? `${isHqViewer ? '本部閲覧' : isStoreManager ? '店舗管理者' : 'エリアロス統括マネージャー'}権限のため、販売商品マスタは閲覧・Excel出力（ダウンロード）のみ可能です。（新規登録・編集・削除は企業ロス統括管理者または管理者のみ実行できます）`
                 : 'ここに登録された商品（商品名）のみが、各店舗の「オーダー表 一括読込」で取り込まれます。大カテゴリー・中カテゴリー（生地の種類）・商品原価もここから一括管理できます。'}
             </p>
           </div>

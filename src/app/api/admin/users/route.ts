@@ -11,6 +11,7 @@ const ALLOWED_TENANT_ROLES = [
   'store_loss_manager',
   'company_loss_manager',
   'area_loss_manager',
+  'hq_loss_viewer',
 ];
 
 // セッションからユーザー情報を取得する共通処理

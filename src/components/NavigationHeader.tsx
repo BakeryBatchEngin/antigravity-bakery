@@ -74,7 +74,7 @@ export default function NavigationHeader() {
             alt="Bakery Batch Engine" 
             className="h-14 sm:h-20 w-auto object-contain drop-shadow-sm rounded-lg"
           />
-          <span className={`text-xs font-bold mb-2 ${headerSubtitleClass}`}>Ver. 5.55AI</span>
+          <span className={`text-xs font-bold mb-2 ${headerSubtitleClass}`}>Ver. 5.56AI</span>
         </Link>
         
         {/* ユーザー情報＆ログアウト */}
@@ -102,8 +102,8 @@ export default function NavigationHeader() {
               </div>
             )}
 
-            {/* ===== 企業ロス統括管理者・エリアロス統括マネージャー専用：店舗を切り替えるセレクト（スマホでも表示） ===== */}
-            {(role === 'company_loss_manager' || role === 'area_loss_manager') && stores.length > 0 && pathname !== '/store-manager/analytics' && (
+            {/* ===== 企業ロス統括管理者・エリアロス統括マネージャー・本部閲覧専用：店舗を切り替えるセレクト（スマホでも表示） ===== */}
+            {(role === 'company_loss_manager' || role === 'area_loss_manager' || role === 'hq_loss_viewer') && stores.length > 0 && pathname !== '/store-manager/analytics' && (
               <div className="flex items-center bg-emerald-50 border border-emerald-200 rounded-lg px-2 sm:px-3 py-1.5">
                 <span className="text-xs font-bold text-emerald-700 mr-1 sm:mr-2">🏪 店舗:</span>
                 <select
@@ -120,8 +120,8 @@ export default function NavigationHeader() {
               </div>
             )}
 
-            {/* ===== シェフ向け：店舗表示UI（master/admin/manager/super_admin/企業・エリアロス管理者は別の場所で管理）===== */}
-            {stores.length > 0 && activeStoreId && !isManager && !isMasterOrAdmin && role !== 'super_admin' && role !== 'company_loss_manager' && role !== 'area_loss_manager' && !isXmasUser && (
+            {/* ===== シェフ向け：店舗表示UI（master/admin/manager/super_admin/企業・エリアロス管理者/本部閲覧は別の場所で管理）===== */}
+            {stores.length > 0 && activeStoreId && !isManager && !isMasterOrAdmin && role !== 'super_admin' && role !== 'company_loss_manager' && role !== 'area_loss_manager' && role !== 'hq_loss_viewer' && !isXmasUser && (
               <div className="hidden sm:flex items-center bg-slate-100 rounded-lg px-3 py-1.5 border border-slate-200">
                 <span className="text-xs font-bold text-slate-500 mr-2">📍 店舗:</span>
                 {(user.storeIds && user.storeIds.length > 1) ? (
@@ -151,7 +151,7 @@ export default function NavigationHeader() {
 
             <div className="text-right hidden sm:block border-l border-slate-200 pl-4">
               <div className={`text-sm font-bold ${headerTextClass}`}>{user.displayName}</div>
-              <div className={`text-xs uppercase tracking-wider ${headerSubtitleClass}`}>{role === 'tokyo_store' ? '首都圏店舗' : role === 'regional_store' ? '地方店舗' : role === 'xmas_manager' ? 'クリスマスマネージャー' : role === 'xmas_factory' ? '工場アカウント' : role === 'xmas_headquarters' ? '本部アカウント（閲覧専用）' : user.role} Mode</div>
+              <div className={`text-xs uppercase tracking-wider ${headerSubtitleClass}`}>{role === 'tokyo_store' ? '首都圏店舗' : role === 'regional_store' ? '地方店舗' : role === 'xmas_manager' ? 'クリスマスマネージャー' : role === 'xmas_factory' ? '工場アカウント' : role === 'xmas_headquarters' ? '本部アカウント（閲覧専用）' : role === 'hq_loss_viewer' ? '本部閲覧' : user.role} Mode</div>
             </div>
             <button 
               onClick={handleLogout}
@@ -175,8 +175,8 @@ export default function NavigationHeader() {
         </div>
       )}
 
-      {/* 管理者・マスタモード・Super Admin時のみ表示される追加ナビゲーションバー */}
-      {(role === 'master' || role === 'admin' || role === 'super_admin' || role === 'store_loss_manager' || role === 'company_loss_manager' || role === 'area_loss_manager') && (
+      {/* 管理者・マスタモード・Super Admin・ロス管理ロール時のみ表示される追加ナビゲーションバー */}
+      {(role === 'master' || role === 'admin' || role === 'super_admin' || role === 'store_loss_manager' || role === 'company_loss_manager' || role === 'area_loss_manager' || role === 'hq_loss_viewer') && (
         <div className="bg-slate-100 border-t border-slate-200 px-4 py-2 flex items-center gap-4 overflow-x-auto text-sm">
           {role === 'super_admin' && (
             <>
@@ -209,13 +209,21 @@ export default function NavigationHeader() {
             </>
           )}
 
-          {(role === 'store_loss_manager' || role === 'company_loss_manager' || role === 'area_loss_manager') && (
+          {(role === 'store_loss_manager' || role === 'company_loss_manager' || role === 'area_loss_manager' || role === 'hq_loss_viewer') && (
             <>
-              <span className="font-bold text-slate-500 flex-shrink-0 mr-2">Loss Menu:</span>
-              <Link href="/store-manager/waste" className={`font-bold flex-shrink-0 ${pathname === '/store-manager/waste' ? 'text-emerald-600' : 'text-slate-500 hover:text-slate-800'}`}>📸 ロスパン登録</Link>
+              <span className="font-bold text-slate-500 flex-shrink-0 mr-2">
+                {role === 'hq_loss_viewer' ? '本部閲覧:' : 'Loss Menu:'}
+              </span>
+              <Link href="/store-manager/waste" className={`font-bold flex-shrink-0 ${pathname === '/store-manager/waste' ? 'text-emerald-600' : 'text-slate-500 hover:text-slate-800'}`}>
+                {role === 'hq_loss_viewer' ? '📸 ロス記録(閲覧)' : '📸 ロスパン登録'}
+              </Link>
               <Link href="/store-manager/analytics" className={`font-bold flex-shrink-0 ${pathname === '/store-manager/analytics' ? 'text-emerald-600' : 'text-slate-500 hover:text-slate-800'}`}>📊 実績解析</Link>
-              <Link href="/store-manager/profile" className={`font-bold flex-shrink-0 ${pathname === '/store-manager/profile' ? 'text-emerald-600' : 'text-slate-500 hover:text-slate-800'}`}>🏪 店舗基礎データ</Link>
-              <Link href="/store-manager/products" className={`font-bold flex-shrink-0 ${pathname === '/store-manager/products' ? 'text-emerald-600' : 'text-slate-500 hover:text-slate-800'}`}>🏷️ 販売商品マスタ</Link>
+              <Link href="/store-manager/profile" className={`font-bold flex-shrink-0 ${pathname === '/store-manager/profile' ? 'text-emerald-600' : 'text-slate-500 hover:text-slate-800'}`}>
+                {role === 'hq_loss_viewer' ? '🏪 店舗基礎(閲覧)' : '🏪 店舗基礎データ'}
+              </Link>
+              <Link href="/store-manager/products" className={`font-bold flex-shrink-0 ${pathname === '/store-manager/products' ? 'text-emerald-600' : 'text-slate-500 hover:text-slate-800'}`}>
+                {role === 'hq_loss_viewer' ? '🏷️ 商品マスタ(閲覧)' : '🏷️ 販売商品マスタ'}
+              </Link>
               <Link href="/" className={`font-bold flex-shrink-0 px-3 py-1 rounded-md border ${pathname === '/' ? 'text-emerald-700 bg-emerald-100 border-emerald-300' : 'text-slate-700 bg-white border-slate-300 hover:bg-slate-50'}`}>🏠 HOME</Link>
             </>
           )}
