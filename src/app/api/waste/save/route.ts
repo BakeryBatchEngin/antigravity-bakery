@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { getSessionUser } from '@/lib/session';
 import { resolveLossStoreId } from '@/lib/lossStore';
+import { formatQty, isQuarterMultiple, normalizeQuarterQty } from '@/lib/quantityUtils';
 
 export async function POST(req: Request) {
   try {
@@ -29,22 +30,37 @@ export async function POST(req: Request) {
     const effectiveStoreId = resolved.storeId;
     const userId = user.id;
 
-    // ===== 事前バリデーション（ロス数＋試食数が最終入荷数を超過していないかサーバー側でも厳格チェック） =====
+    // ===== 事前バリデーション（0.25単位チェック ＋ ロス数＋試食数が最終入荷数を超過していないか厳格チェック） =====
     const invalidItems: string[] = [];
     for (const record of records) {
-      const orderQty = Math.max(0, Number.isFinite(Number(record.orderQuantity)) ? Math.trunc(Number(record.orderQuantity)) : 0);
-      const deliveryDiff = Number.isFinite(Number(record.deliveryDiff)) ? Math.trunc(Number(record.deliveryDiff)) : 0;
-      const wasteCount = Number.isFinite(Number(record.wasteCount)) ? Math.trunc(Number(record.wasteCount)) : 0;
-      const sampleCount = Number.isFinite(Number(record.sampleCount)) ? Math.trunc(Number(record.sampleCount)) : 0;
-      const actualDeliveryQty = orderQty + deliveryDiff;
+      const label = record.productName || record.productCode;
+
+      if (
+        !isQuarterMultiple(record.orderQuantity) ||
+        !isQuarterMultiple(record.deliveryDiff) ||
+        !isQuarterMultiple(record.wasteCount) ||
+        !isQuarterMultiple(record.sampleCount)
+      ) {
+        invalidItems.push(`「${label}」（0.25単位ではない数値が含まれています）`);
+        continue;
+      }
+
+      const rawWaste = Number(record.wasteCount ?? 0);
+      const rawSample = Number(record.sampleCount ?? 0);
+      const orderQty = normalizeQuarterQty(record.orderQuantity);
+      const deliveryDiff = normalizeQuarterQty(record.deliveryDiff, { allowNegative: true });
+      const wasteCount = normalizeQuarterQty(record.wasteCount);
+      const sampleCount = normalizeQuarterQty(record.sampleCount);
+      const actualDeliveryQty = normalizeQuarterQty(orderQty + deliveryDiff, { allowNegative: true });
+      const totalUsedQty = normalizeQuarterQty(wasteCount + sampleCount);
 
       if (actualDeliveryQty < 0) {
-        invalidItems.push(`「${record.productName || record.productCode}」（最終入荷数がマイナス: ${actualDeliveryQty}個）`);
-      } else if (wasteCount < 0 || sampleCount < 0) {
-        invalidItems.push(`「${record.productName || record.productCode}」（ロス数・試食数にマイナス値あり）`);
-      } else if (wasteCount + sampleCount > actualDeliveryQty) {
+        invalidItems.push(`「${label}」（最終入荷数がマイナス: ${formatQty(actualDeliveryQty)}個）`);
+      } else if (rawWaste < 0 || rawSample < 0) {
+        invalidItems.push(`「${label}」（ロス数・試食数にマイナス値あり）`);
+      } else if (totalUsedQty > actualDeliveryQty) {
         invalidItems.push(
-          `「${record.productName || record.productCode}」（ロス${wasteCount}＋試食${sampleCount}＝${wasteCount + sampleCount}個 / 最終入荷${actualDeliveryQty}個）`
+          `「${label}」（ロス${formatQty(wasteCount)}＋試食${formatQty(sampleCount)}＝${formatQty(totalUsedQty)}個 / 最終入荷${formatQty(actualDeliveryQty)}個）`
         );
       }
     }
@@ -54,7 +70,7 @@ export async function POST(req: Request) {
       const more = invalidItems.length > 3 ? ` 他${invalidItems.length - 3}品目` : '';
       return NextResponse.json(
         {
-          error: `ロス数と試食数の合計が最終入荷数を超えている商品があるため保存できません：${preview}${more}`,
+          error: `入力値に不備がある商品があるため保存できません：${preview}${more}`,
         },
         { status: 400 }
       );
@@ -76,10 +92,12 @@ export async function POST(req: Request) {
       const toUpdate: { id: number; values: any[] }[] = [];
 
       for (const record of records) {
-        const { productCode, productName, orderQuantity, wasteCount, soldOutTime, comment } = record;
-        // 納品差異（発注数との差分。マイナス可）と試食数（0以上）
-        const deliveryDiff = Number.isFinite(Number(record.deliveryDiff)) ? Math.trunc(Number(record.deliveryDiff)) : 0;
-        const sampleCount = Math.max(0, Number.isFinite(Number(record.sampleCount)) ? Math.trunc(Number(record.sampleCount)) : 0);
+        const { productCode, productName, soldOutTime, comment } = record;
+        // 4項目すべて 0.25 単位へ正規化してからDBへ保存
+        const orderQuantity = normalizeQuarterQty(record.orderQuantity);
+        const wasteCount = normalizeQuarterQty(record.wasteCount);
+        const deliveryDiff = normalizeQuarterQty(record.deliveryDiff, { allowNegative: true });
+        const sampleCount = normalizeQuarterQty(record.sampleCount);
 
         const existingId = existingMap.get(productCode);
         if (existingId != null) {
@@ -93,7 +111,7 @@ export async function POST(req: Request) {
             targetDate,
             productCode,
             productName,
-            orderQuantity || 0,
+            orderQuantity,
             wasteCount,
             soldOutTime || null,
             comment || null,
@@ -133,12 +151,12 @@ export async function POST(req: Request) {
         // AIのFew-shot学習精度を高めるため product_code, product_name, count をセットで記録
         const resultsJson = JSON.stringify(
           records
-            .filter((r: any) => r.wasteCount > 0)
             .map((r: any) => ({
               product_code: r.productCode,
               product_name: r.productName,
-              count: r.wasteCount,
+              count: normalizeQuarterQty(r.wasteCount),
             }))
+            .filter((r: any) => r.count > 0)
         );
 
         // 同じ店舗・同じ日付の学習ログが既にあれば上書き更新し、過去3件の枠が同日の再保存で埋まるのを防ぐ

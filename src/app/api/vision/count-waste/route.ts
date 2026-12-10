@@ -118,13 +118,14 @@ export async function POST(req: Request) {
 
     const prompt = `あなたはベーカリー店舗のロス管理スタッフです。
 画像に写っているパンの種類と個数を素早く正確に数えてください。
-対象は以下のリストに含まれる商品のみです。パンの見た目や値札（プライスカード）の文字を手がかりに判定し、写っている商品（1個以上）のみをJSON配列で返してください。
+対象は以下のリストに含まれる商品のみです。パンの見た目や値札（プライスカード）の文字を手がかりに判定し、写っている商品（1個以上、整数でカウント）のみをJSON配列で返してください。
+※過去の参考データに店舗手動修正による0.25単位の小数（例: 0.5）が含まれる場合がありますが、あなたの出力は整数（1個単位）で返してください。
 
 【対象商品リスト】
 ${productListText}
 
 【出力形式（JSON配列のみ）】
-[{"product_code": "商品コード", "product_name": "商品名", "count": 数値}]`;
+[{"product_code": "商品コード", "product_name": "商品名", "count": 整数}]`;
 
     const contents: any[] = [];
 
@@ -187,7 +188,7 @@ ${productListText}
     const jsonStr = text.replace(/```json/gi, '').replace(/```/g, '').trim();
     const parsedData = JSON.parse(jsonStr);
 
-    // 配列形式のバリデーションと正規化
+    // 配列形式のバリデーションと正規化（写真カウントは1個単位の整数とし、丸め後に0になる項目を除外）
     const validCodes = new Set(products.map((p: any) => String(p.product_code)));
     const normalized = Array.isArray(parsedData)
       ? parsedData
@@ -203,6 +204,7 @@ ${productListText}
             product_name: String(item.product_name || ''),
             count: Math.max(0, Math.round(Number(item.count) || 0)),
           }))
+          .filter((item: any) => item.count > 0)
       : [];
 
     return NextResponse.json({ result: normalized });

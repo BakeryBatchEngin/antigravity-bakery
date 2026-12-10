@@ -3,6 +3,7 @@ import { getDb } from '@/lib/db';
 import { getSessionUser } from '@/lib/session';
 import { resolveLossStoreId, STORE_SWITCHABLE_ROLES } from '@/lib/lossStore';
 import { normalizeCostPrice } from '@/lib/productCategories';
+import { addQuarterQty, formatQty, normalizeQuarterQty, roundYen } from '@/lib/quantityUtils';
 import {
   getWeekRange,
   getWeekInfoFromDate,
@@ -128,26 +129,28 @@ async function buildDailyAnalytics(db: any, storeId: number, targetDate: string,
       unregisteredCostCount++;
     }
 
-    const orderQty = Number(order?.order_quantity ?? waste?.order_quantity ?? 0);
-    const orderAmount = orderQty * price;
+    const orderQty = normalizeQuarterQty(order?.order_quantity ?? waste?.order_quantity ?? 0);
+    const orderAmount = roundYen(orderQty * price);
 
-    const deliveryDiff = Number(waste?.delivery_diff ?? 0);
-    const actualDeliveryQty = orderQty + deliveryDiff;
-    const actualDeliveryAmount = actualDeliveryQty * price;
+    const deliveryDiff = normalizeQuarterQty(waste?.delivery_diff ?? 0, { allowNegative: true });
+    const actualDeliveryQty = normalizeQuarterQty(orderQty + deliveryDiff, { allowNegative: true });
+    const actualDeliveryAmount = roundYen(actualDeliveryQty * price);
 
-    const wasteCount = Number(waste?.waste_count ?? 0);
-    const wasteAmount = wasteCount * price;
+    const wasteCount = normalizeQuarterQty(waste?.waste_count ?? 0);
+    const wasteAmount = roundYen(wasteCount * price);
     const wasteCostRaw = wasteCount * costPrice;
-    const wasteCost = Math.round(wasteCostRaw);
+    const wasteCost = roundYen(wasteCostRaw);
 
-    const sampleCount = Number(waste?.sample_count ?? 0);
-    const sampleAmount = sampleCount * price;
+    const sampleCount = normalizeQuarterQty(waste?.sample_count ?? 0);
+    const sampleAmount = roundYen(sampleCount * price);
     const sampleCostRaw = sampleCount * costPrice;
-    const sampleCost = Math.round(sampleCostRaw);
+    const sampleCost = roundYen(sampleCostRaw);
 
     // ロス入力前（未登録日）は、販売数および販売金額を 0 にする
-    const soldQty = isWasteRecorded ? actualDeliveryQty - wasteCount - sampleCount : 0;
-    const soldAmount = isWasteRecorded ? soldQty * price : 0;
+    const soldQty = isWasteRecorded
+      ? normalizeQuarterQty(actualDeliveryQty - wasteCount - sampleCount, { allowNegative: true })
+      : 0;
+    const soldAmount = isWasteRecorded ? roundYen(soldQty * price) : 0;
 
     const soldOutTime = waste?.sold_out_time ? String(waste.sold_out_time).trim() : '';
     const comment = waste?.comment ? String(waste.comment).trim() : '';
@@ -209,8 +212,8 @@ async function buildDailyAnalytics(db: any, storeId: number, targetDate: string,
   }
 
   // 原価合計は小数で厳密合算した後に円単位（整数）へ四捨五入
-  const totalWasteCost = Math.round(totalWasteCostRaw);
-  const totalSampleCost = Math.round(totalSampleCostRaw);
+  const totalWasteCost = roundYen(totalWasteCostRaw);
+  const totalSampleCost = roundYen(totalSampleCostRaw);
   const wasteRate = totalSoldAmount > 0 ? totalWasteAmount / totalSoldAmount : 0;
   const wasteCostRate = totalSoldAmount > 0 ? totalWasteCost / totalSoldAmount : 0;
   const sampleRate = totalSoldAmount > 0 ? totalSampleAmount / totalSoldAmount : 0;
@@ -419,12 +422,13 @@ async function buildPeriodAnalytics(
     categorySet.add(cat);
     const price = master?.price ?? 0;
     const costPrice = master?.costPrice ?? 0;
-    const orderQty = Number(o.quantity ?? 0);
+    const orderQty = normalizeQuarterQty(o.quantity ?? 0);
 
     // ロス未入力の日（当日営業中や未来日）は販売数・販売金額を 0 にする
     const isRecorded = recordedStoreDays.has(`${o.store_id}__${o.order_date}`);
     const initialSoldQty = isRecorded ? orderQty : 0;
-    const initialSoldAmount = isRecorded ? orderQty * price : 0;
+    const orderAmountYen = roundYen(orderQty * price);
+    const initialSoldAmount = isRecorded ? orderAmountYen : 0;
 
     mergedMap.set(key, {
       storeId: o.store_id,
@@ -440,8 +444,8 @@ async function buildPeriodAnalytics(
       sampleCount: 0,
       soldQty: initialSoldQty,
       soldAmount: initialSoldAmount,
-      orderAmount: orderQty * price,
-      deliveryAmount: orderQty * price,
+      orderAmount: orderAmountYen,
+      deliveryAmount: orderAmountYen,
       wasteAmount: 0,
       wasteCostRaw: 0,
       sampleAmount: 0,
@@ -459,12 +463,12 @@ async function buildPeriodAnalytics(
 
     const existing = mergedMap.get(key);
     // 日次画面と集計基準を完全統一：正統な販売オーダー表の数値を最優先し、存在しない場合のみロス記録側の発注数を採用
-    const orderQty = Number(existing?.orderQty ?? w.order_quantity ?? 0);
-    const deliveryDiff = Number(w.delivery_diff ?? 0);
-    const wasteCount = Number(w.waste_count ?? 0);
-    const sampleCount = Number(w.sample_count ?? 0);
-    const actualDeliveryQty = orderQty + deliveryDiff;
-    const soldQty = actualDeliveryQty - wasteCount - sampleCount;
+    const orderQty = normalizeQuarterQty(existing?.orderQty ?? w.order_quantity ?? 0);
+    const deliveryDiff = normalizeQuarterQty(w.delivery_diff ?? 0, { allowNegative: true });
+    const wasteCount = normalizeQuarterQty(w.waste_count ?? 0);
+    const sampleCount = normalizeQuarterQty(w.sample_count ?? 0);
+    const actualDeliveryQty = normalizeQuarterQty(orderQty + deliveryDiff, { allowNegative: true });
+    const soldQty = normalizeQuarterQty(actualDeliveryQty - wasteCount - sampleCount, { allowNegative: true });
 
     const item: MergedItem = {
       storeId: w.store_id,
@@ -479,12 +483,12 @@ async function buildPeriodAnalytics(
       wasteCount,
       sampleCount,
       soldQty,
-      soldAmount: soldQty * price,
-      orderAmount: orderQty * price,
-      deliveryAmount: actualDeliveryQty * price,
-      wasteAmount: wasteCount * price,
+      soldAmount: roundYen(soldQty * price),
+      orderAmount: roundYen(orderQty * price),
+      deliveryAmount: roundYen(actualDeliveryQty * price),
+      wasteAmount: roundYen(wasteCount * price),
       wasteCostRaw: wasteCount * costPrice,
-      sampleAmount: sampleCount * price,
+      sampleAmount: roundYen(sampleCount * price),
       sampleCostRaw: sampleCount * costPrice,
       soldOutTime: w.sold_out_time ? String(w.sold_out_time).trim() : undefined,
     };
@@ -606,17 +610,17 @@ async function buildPeriodAnalytics(
       };
       productAggMap.set(item.productCode, pAgg);
     }
-    pAgg.soldQty += item.soldQty;
+    pAgg.soldQty = addQuarterQty(pAgg.soldQty, item.soldQty, { allowNegative: true });
     pAgg.soldAmount += item.soldAmount;
-    pAgg.wasteCount += item.wasteCount;
+    pAgg.wasteCount = addQuarterQty(pAgg.wasteCount, item.wasteCount, { allowNegative: false });
     pAgg.wasteAmount += item.wasteAmount;
     pAgg.wasteCostRaw += item.wasteCostRaw;
   }
 
   // セグメントごとの原価丸め＆比率計算
   segmentMetrics.forEach(sm => {
-    sm.wasteCost = Math.round(sm.wasteCostRaw);
-    sm.sampleCost = Math.round(sm.sampleCostRaw);
+    sm.wasteCost = roundYen(sm.wasteCostRaw);
+    sm.sampleCost = roundYen(sm.sampleCostRaw);
     sm.wasteRate = sm.soldAmount > 0 ? sm.wasteAmount / sm.soldAmount : 0;
     sm.wasteCostRate = sm.soldAmount > 0 ? sm.wasteCost / sm.soldAmount : 0;
     sm.sampleRate = sm.soldAmount > 0 ? sm.sampleAmount / sm.soldAmount : 0;
@@ -649,8 +653,8 @@ async function buildPeriodAnalytics(
     totalSampleCostRaw += sm.sampleCostRaw;
   });
 
-  const totalWasteCost = Math.round(totalWasteCostRaw);
-  const totalSampleCost = Math.round(totalSampleCostRaw);
+  const totalWasteCost = roundYen(totalWasteCostRaw);
+  const totalSampleCost = roundYen(totalSampleCostRaw);
 
   // 期間内に登場した全ユニーク商品のうち、原価未登録（0円）の品目数
   const productAggList = Array.from(productAggMap.values());
@@ -700,13 +704,13 @@ async function buildPeriodAnalytics(
       costPrice: p.costPrice,
       wasteCount: p.wasteCount,
       wasteAmount: p.wasteAmount,
-      wasteCost: Math.round(p.wasteCostRaw),
+      wasteCost: roundYen(p.wasteCostRaw),
       wasteRate: p.soldAmount > 0 ? p.wasteAmount / p.soldAmount : 1,
     }));
 
   // ロス原価ワーストTOP5（原価ベース順・売価ロスを併記）
   const topWasteByCost = [...productAggList]
-    .filter(p => Math.round(p.wasteCostRaw) > 0)
+    .filter(p => roundYen(p.wasteCostRaw) > 0)
     .sort((a, b) => b.wasteCostRaw - a.wasteCostRaw || b.wasteAmount - a.wasteAmount)
     .slice(0, 5)
     .map((p, idx) => ({
@@ -717,7 +721,7 @@ async function buildPeriodAnalytics(
       costPrice: p.costPrice,
       wasteCount: p.wasteCount,
       wasteAmount: p.wasteAmount,
-      wasteCost: Math.round(p.wasteCostRaw),
+      wasteCost: roundYen(p.wasteCostRaw),
       wasteRate: p.soldAmount > 0 ? p.wasteAmount / p.soldAmount : 1,
     }));
 
@@ -1017,7 +1021,7 @@ export async function POST(req: Request) {
     // 早期完売商品（機会ロスの疑い）
     const earlySoldOutItems = data.rows
       .filter((r: any) => r.soldOutStatus === 'early')
-      .map((r: any) => `${r.productName}（完売:${r.soldOutTime}、販売数:${r.soldQty}個）`);
+      .map((r: any) => `${r.productName}（完売:${r.soldOutTime}、販売数:${formatQty(r.soldQty)}個）`);
 
     // ロスが多い商品（売価ロスとロス原価の両方を渡す）
     const highWasteItems = [...data.rows]
@@ -1026,7 +1030,7 @@ export async function POST(req: Request) {
       .slice(0, 5)
       .map((r: any) => {
         const costInfo = r.costPrice > 0 ? ` / ロス原価:${r.wasteCost.toLocaleString()}円` : ' / 原価未登録';
-        return `${r.productName}（ロス:${r.wasteCount}個 / 売価:${r.wasteAmount.toLocaleString()}円${costInfo}）`;
+        return `${r.productName}（ロス:${formatQty(r.wasteCount)}個 / 売価:${r.wasteAmount.toLocaleString()}円${costInfo}）`;
       });
 
     // 店長コメントがある商品

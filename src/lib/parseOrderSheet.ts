@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { addQuarterQty, isQuarterMultiple, normalizeQuarterQty } from './quantityUtils';
 
 // オーダー表（Excel）の解析結果の型
 export interface ParsedOrderDate {
@@ -372,6 +373,7 @@ function parseSingleWorksheet(worksheet: ExcelJS.Worksheet): { dates: ParsedOrde
   // 4. データ行の読み取り
   const rows: ParsedOrderRow[] = [];
   const rowCount = worksheet.rowCount;
+  let roundedCellCount = 0;
 
   for (let r = dataStartRow; r <= rowCount; r++) {
     const row = worksheet.getRow(r);
@@ -398,18 +400,30 @@ function parseSingleWorksheet(worksheet: ExcelJS.Worksheet): { dates: ParsedOrde
       continue;
     }
 
+    let rowRoundedCount = 0;
     const quantities = orderCols.map(col => {
       const n = getNumericValue(row.getCell(col).value);
-      return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+      if (!Number.isFinite(n) || n <= 0) return 0;
+      if (!isQuarterMultiple(n)) {
+        rowRoundedCount++;
+      }
+      return normalizeQuarterQty(n);
     });
 
-    if (quantities.some(q => q >= 1)) {
+    if (quantities.some(q => q > 0)) {
+      roundedCellCount += rowRoundedCount;
       rows.push({
         productCode: code,
         productName: name,
         quantities,
       });
     }
+  }
+
+  if (roundedCellCount > 0) {
+    warnings.push(
+      `シート「${worksheet.name}」で0.25単位ではない発注数（${roundedCellCount}箇所）を最も近い0.25単位に丸めました。`
+    );
   }
 
   return { dates, rows, warnings };
@@ -503,12 +517,16 @@ export async function parseOrderSheet(data: Uint8Array, targetSheetNames?: strin
         if (!entry.productName && r.productName) entry.productName = r.productName;
       }
 
-      // 各日付の数量を合算
+      // 各日付の数量を合算（0.25単位で誤差なく加算）
       for (let i = 0; i < s.dates.length; i++) {
         const d = s.dates[i].date;
         const targetIdx = dateIndexMap.get(d);
         if (targetIdx !== undefined) {
-          entry.quantities[targetIdx] += (r.quantities[i] || 0);
+          entry.quantities[targetIdx] = addQuarterQty(
+            entry.quantities[targetIdx],
+            r.quantities[i] || 0,
+            { allowNegative: false }
+          );
         }
       }
     }

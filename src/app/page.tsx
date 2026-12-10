@@ -9,6 +9,7 @@ import StatusCalendar from "@/components/StatusCalendar";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import ExcelJS from "exceljs";
+import { formatQty } from "@/lib/quantityUtils";
 export default function Home() {
   const { user, activeStoreId, loading } = useAuth();
   const router = useRouter();
@@ -699,7 +700,7 @@ export default function Home() {
                     {preview.overlappingProducts.map((op, idx) => (
                       <div key={idx} className="flex justify-between items-center py-0.5">
                         <span>【{op.dateLabel}】{op.productName}</span>
-                        <span className="font-bold">既存: {op.existingQuantity}個 → 今回: {op.newQuantity}個</span>
+                        <span className="font-bold">既存: {formatQty(op.existingQuantity)}個 → 今回: {formatQty(op.newQuantity)}個</span>
                       </div>
                     ))}
                   </div>
@@ -810,7 +811,7 @@ export default function Home() {
               </div>
 
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                {preview.rows.length}品目 / {preview.dates.length}日分（販売商品マスタに登録済みで、いずれかの日のオーダーが1以上の商品のみ）
+                {preview.rows.length}品目 / {preview.dates.length}日分（販売商品マスタに登録済みで、いずれかの日のオーダーが0より大きい商品のみ）
               </p>
 
               {preview.existingDates.length > 0 && (
@@ -884,7 +885,7 @@ export default function Home() {
                       <td className="border border-slate-300 dark:border-slate-700 px-3 py-1.5 whitespace-nowrap font-medium text-slate-900 dark:text-slate-100">{r.productName}</td>
                       {r.quantities.map((q, i) => (
                         <td key={i} className="border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-right tabular-nums font-bold text-slate-900 dark:text-emerald-400">
-                          {q > 0 ? q : ''}
+                          {q > 0 ? formatQty(q) : ''}
                         </td>
                       ))}
                     </tr>

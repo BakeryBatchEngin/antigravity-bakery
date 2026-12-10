@@ -586,7 +586,7 @@ export async function initDb() {
       order_date TEXT NOT NULL,
       product_code TEXT NOT NULL,
       product_name TEXT NOT NULL,
-      quantity INTEGER NOT NULL,
+      quantity NUMERIC(10, 2) NOT NULL CHECK ((quantity * 4) = TRUNC(quantity * 4)),
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       UNIQUE (store_id, order_date, product_code)
     );
@@ -599,8 +599,8 @@ export async function initDb() {
       target_date TEXT NOT NULL,
       product_code TEXT NOT NULL,
       product_name TEXT,
-      order_quantity INTEGER DEFAULT 0,
-      waste_count INTEGER DEFAULT 0,
+      order_quantity NUMERIC(10, 2) DEFAULT 0 CHECK (order_quantity IS NULL OR (order_quantity * 4) = TRUNC(order_quantity * 4)),
+      waste_count NUMERIC(10, 2) DEFAULT 0 CHECK (waste_count IS NULL OR (waste_count * 4) = TRUNC(waste_count * 4)),
       sold_out_time TEXT,
       comment TEXT,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -611,8 +611,8 @@ export async function initDb() {
 
   // ロス記録に「納品差異」と「試食数」を追加（既に存在する場合は何もしない）
   try {
-    await database.exec(`ALTER TABLE waste_records ADD COLUMN IF NOT EXISTS delivery_diff INTEGER DEFAULT 0;`);
-    await database.exec(`ALTER TABLE waste_records ADD COLUMN IF NOT EXISTS sample_count INTEGER DEFAULT 0;`);
+    await database.exec(`ALTER TABLE waste_records ADD COLUMN IF NOT EXISTS delivery_diff NUMERIC(10, 2) DEFAULT 0;`);
+    await database.exec(`ALTER TABLE waste_records ADD COLUMN IF NOT EXISTS sample_count NUMERIC(10, 2) DEFAULT 0;`);
   } catch (e) {
     // カラムが既に存在する場合などは無視
   }

@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Camera, Save, Loader2, AlertCircle, MessageSquare, X, PlusCircle, RefreshCw, Sparkles } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { getCategoryStyle, createCategoryComparator } from '@/lib/productCategories';
+import { addQuarterQty, formatQty, normalizeQuarterQty, stepDownWhole } from '@/lib/quantityUtils';
 
 interface Product {
   product_code: string;
@@ -43,11 +44,11 @@ function serializeRecords(recs: WasteRecord[]): string {
   return JSON.stringify(
     recs.map(r => ({
       c: r.productCode,
-      w: Number(r.wasteCount || 0),
+      w: normalizeQuarterQty(r.wasteCount),
       t: String(r.soldOutTime || ''),
       m: String(r.comment || '').trim(),
-      d: Number(r.deliveryDiff || 0),
-      s: Number(r.sampleCount || 0),
+      d: normalizeQuarterQty(r.deliveryDiff, { allowNegative: true }),
+      s: normalizeQuarterQty(r.sampleCount),
     }))
   );
 }
@@ -130,6 +131,10 @@ export default function WasteCountPage() {
   // 試食数入力モーダル用の状態（商品コード基準で安全に管理）
   const [sampleModalCode, setSampleModalCode] = useState<string | null>(null);
   const [tempSampleCount, setTempSampleCount] = useState<number>(0);
+  const [tempSampleInput, setTempSampleInput] = useState<string>('0');
+
+  // ロス数直接入力中の文字列ドラフト（小数点入力途中 "1." が消えないように保持）
+  const [wasteInputDrafts, setWasteInputDrafts] = useState<Record<string, string>>({});
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -204,12 +209,13 @@ export default function WasteCountPage() {
   };
 
   useEffect(() => {
-    // 日付変更時はプレビューやAI検出バッジ、保存スナップショットをクリア
+    // 日付変更時はプレビューやAI検出バッジ、保存スナップショット、入力ドラフトをクリア
     setImagePreview(null);
     setAiDetectedCodes(new Set());
     setLastAiDetections([]);
     setMessage(null);
     setSavedSnapshot('');
+    setWasteInputDrafts({});
 
     const fetchTargets = async () => {
       setIsLoadingTargets(true);
@@ -314,10 +320,13 @@ export default function WasteCountPage() {
       aiResults.forEach(item => detectedSet.add(item.product_code));
       setAiDetectedCodes(detectedSet);
 
+      setWasteInputDrafts({});
       setRecords(prev => prev.map(record => {
         const found = aiResults.find(r => r.product_code === record.productCode);
         if (found) {
-          const nextCount = mode === 'add' ? record.wasteCount + found.count : found.count;
+          const nextCount = mode === 'add'
+            ? addQuarterQty(record.wasteCount, found.count, { allowNegative: false })
+            : normalizeQuarterQty(found.count);
           return { ...record, wasteCount: nextCount };
         }
         return record;
@@ -340,14 +349,15 @@ export default function WasteCountPage() {
 
   // 最終入荷数（展開数 = オーダー数 + 納品差異、0以上）を計算するヘルパー
   const getActualDeliveryQty = (rec: WasteRecord): number => {
-    return Math.max(0, Number(rec.orderQuantity || 0) + Number(rec.deliveryDiff || 0));
+    return Math.max(0, addQuarterQty(rec.orderQuantity, rec.deliveryDiff || 0, { allowNegative: true }));
   };
 
   // ロス数＋試食数が最終入荷数を超過している商品リスト（納品差異減算・AI認識後の超過を検知）
   const overLimitRecords = useMemo(() => {
     return records.filter(r => {
       const actualDelivery = getActualDeliveryQty(r);
-      return Number(r.wasteCount || 0) + Number(r.sampleCount || 0) > actualDelivery;
+      const totalUsed = addQuarterQty(r.wasteCount, r.sampleCount || 0, { allowNegative: false });
+      return totalUsed > actualDelivery;
     });
   }, [records]);
 
@@ -358,7 +368,7 @@ export default function WasteCountPage() {
   );
   const sampleModalActualDelivery = sampleModalTarget ? getActualDeliveryQty(sampleModalTarget) : 0;
   const sampleModalMaxSample = sampleModalTarget
-    ? Math.max(0, sampleModalActualDelivery - Number(sampleModalTarget.wasteCount || 0))
+    ? Math.max(0, addQuarterQty(sampleModalActualDelivery, -normalizeQuarterQty(sampleModalTarget.wasteCount), { allowNegative: true }))
     : 0;
 
   // レコードの更新（商品コード基準で更新し、並び順変更時の誤編集を防止）
@@ -369,45 +379,116 @@ export default function WasteCountPage() {
     );
   };
 
-  // ロス数の増減（長押し連続実行時も「最終入荷数 − 試食数」の上限を超えないよう安全にクランプ）
+  // 指定商品のロス入力ドラフトをクリア
+  const clearWasteDraft = (productCode: string) => {
+    setWasteInputDrafts(prev => {
+      if (!(productCode in prev)) return prev;
+      const next = { ...prev };
+      delete next[productCode];
+      return next;
+    });
+  };
+
+  // ロス数の加算（[＋]: +1、[1/4]: +0.25。上限「最終入荷数 − 試食数」でピタッと止める）
   const adjustWasteCount = (productCode: string, delta: number) => {
     if (isReadOnly) return;
+    clearWasteDraft(productCode);
     setRecords(prev =>
       prev.map(rec => {
         if (rec.productCode !== productCode) return rec;
         const actualDelivery = getActualDeliveryQty(rec);
-        const maxWaste = Math.max(0, actualDelivery - Number(rec.sampleCount || 0));
-        const current = Number(rec.wasteCount || 0);
-        // 減らす操作は現在超過状態でも常に許可し、増やす操作は maxWaste で上限ガード
-        const next = delta < 0 ? Math.max(0, current + delta) : Math.min(maxWaste, Math.max(0, current + delta));
-        return { ...rec, wasteCount: next };
+        const maxWaste = Math.max(0, addQuarterQty(actualDelivery, -normalizeQuarterQty(rec.sampleCount), { allowNegative: true }));
+        const next = Math.min(maxWaste, addQuarterQty(rec.wasteCount, delta, { allowNegative: false }));
+        return { ...rec, wasteCount: normalizeQuarterQty(next) };
       })
     );
   };
 
-  // ロス数の直接数値入力（上限を超えた入力は自動制限）
+  // 【案A】ロス数の減算（[ー]：小数端数があれば直下の整数へ繰り下げ、整数なら -1。現在超過状態でも常に減算可能）
+  const stepDownWasteCount = (productCode: string) => {
+    if (isReadOnly) return;
+    clearWasteDraft(productCode);
+    setRecords(prev =>
+      prev.map(rec => {
+        if (rec.productCode !== productCode) return rec;
+        return { ...rec, wasteCount: stepDownWhole(rec.wasteCount, 0) };
+      })
+    );
+  };
+
+  // ロス数の直接数値入力（0.25単位へ正規化＆上限自動制限）
   const setWasteCountClamped = (productCode: string, nextVal: number) => {
     if (isReadOnly) return;
     setRecords(prev =>
       prev.map(rec => {
         if (rec.productCode !== productCode) return rec;
         const actualDelivery = getActualDeliveryQty(rec);
-        const maxWaste = Math.max(0, actualDelivery - Number(rec.sampleCount || 0));
-        const clamped = Math.min(maxWaste, Math.max(0, nextVal));
-        return { ...rec, wasteCount: clamped };
+        const maxWaste = Math.max(0, addQuarterQty(actualDelivery, -normalizeQuarterQty(rec.sampleCount), { allowNegative: true }));
+        const normalized = normalizeQuarterQty(nextVal);
+        const clamped = Math.min(maxWaste, normalized);
+        return { ...rec, wasteCount: normalizeQuarterQty(clamped) };
       })
     );
   };
 
-  // 納品差異の増減（最終入荷数がマイナスにならないよう -orderQuantity を下限にガード）
+  // 小数直接入力時のサニタイズ（数字と先頭のドット1個のみ許可）
+  const sanitizeDecimalInput = (raw: string): string => {
+    const cleaned = raw.replace(/[^0-9.]/g, '');
+    const firstDot = cleaned.indexOf('.');
+    if (firstDot < 0) return cleaned;
+    return cleaned.slice(0, firstDot + 1) + cleaned.slice(firstDot + 1).replace(/\./g, '');
+  };
+
+  // ロス数の入力変更ハンドラ（入力途中の "1." を消さず、数値が確定した分は即時反映）
+  const handleWasteInputChange = (productCode: string, raw: string) => {
+    if (isReadOnly) return;
+    const sanitized = sanitizeDecimalInput(raw);
+    setWasteInputDrafts(prev => ({ ...prev, [productCode]: sanitized }));
+    if (sanitized === '') {
+      setWasteCountClamped(productCode, 0);
+      return;
+    }
+    if (!sanitized.endsWith('.')) {
+      const parsed = Number(sanitized);
+      if (Number.isFinite(parsed)) {
+        setWasteCountClamped(productCode, parsed);
+      }
+    }
+  };
+
+  // ロス数入力欄からフォーカスが離れた時に 0.25 単位へ確定表示
+  const handleWasteInputBlur = (productCode: string) => {
+    const draft = wasteInputDrafts[productCode];
+    if (draft !== undefined) {
+      const parsed = draft === '' || draft === '.' ? 0 : Number(draft);
+      if (Number.isFinite(parsed)) {
+        setWasteCountClamped(productCode, parsed);
+      }
+      clearWasteDraft(productCode);
+    }
+  };
+
+  // 納品差異の加算（[＋]: +1、[1/4]: +0.25）
   const adjustDeliveryDiff = (productCode: string, delta: number) => {
     if (isReadOnly) return;
     setRecords(prev =>
       prev.map(rec => {
         if (rec.productCode !== productCode) return rec;
-        const minDiff = -Math.max(0, Number(rec.orderQuantity || 0));
-        const nextDiff = Math.max(minDiff, Number(rec.deliveryDiff || 0) + delta);
-        return { ...rec, deliveryDiff: nextDiff };
+        const minDiff = -Math.max(0, normalizeQuarterQty(rec.orderQuantity));
+        const nextDiff = Math.max(minDiff, addQuarterQty(rec.deliveryDiff || 0, delta, { allowNegative: true }));
+        return { ...rec, deliveryDiff: normalizeQuarterQty(nextDiff, { allowNegative: true }) };
+      })
+    );
+  };
+
+  // 【案A】納品差異の減算（[ー]：端数があれば直下の整数へ繰り下げ、整数なら -1。最終入荷数0を下限にガード）
+  const stepDownDeliveryDiff = (productCode: string) => {
+    if (isReadOnly) return;
+    setRecords(prev =>
+      prev.map(rec => {
+        if (rec.productCode !== productCode) return rec;
+        const minDiff = -Math.max(0, normalizeQuarterQty(rec.orderQuantity));
+        return { ...rec, deliveryDiff: stepDownWhole(rec.deliveryDiff || 0, minDiff) };
       })
     );
   };
@@ -471,14 +552,25 @@ export default function WasteCountPage() {
   // 試食数モーダル操作
   const openSampleModal = (productCode: string) => {
     const target = records.find(r => r.productCode === productCode);
+    const initial = normalizeQuarterQty(target?.sampleCount);
     setSampleModalCode(productCode);
-    setTempSampleCount(target?.sampleCount || 0);
+    setTempSampleCount(initial);
+    setTempSampleInput(formatQty(initial));
+  };
+
+  // 試食モーダル内の値更新ヘルパー（表示文字列と数値を同期）
+  const updateTempSample = (updater: (prev: number) => number) => {
+    setTempSampleCount(prev => {
+      const next = normalizeQuarterQty(updater(prev));
+      setTempSampleInput(formatQty(next));
+      return next;
+    });
   };
 
   const saveSampleModal = () => {
     if (sampleModalCode !== null) {
-      const clamped = Math.min(sampleModalMaxSample, Math.max(0, tempSampleCount));
-      handleRecordChange(sampleModalCode, 'sampleCount', clamped);
+      const clamped = Math.min(sampleModalMaxSample, normalizeQuarterQty(tempSampleCount));
+      handleRecordChange(sampleModalCode, 'sampleCount', normalizeQuarterQty(clamped));
       setSampleModalCode(null);
     }
   };
@@ -492,6 +584,7 @@ export default function WasteCountPage() {
 
   // クリアボタン: 完売時間・ロス数・コメントをリセット
   const clearRecord = (productCode: string) => {
+    clearWasteDraft(productCode);
     if (aiDetectedCodes.has(productCode)) {
       const nextSet = new Set(aiDetectedCodes);
       nextSet.delete(productCode);
@@ -537,8 +630,8 @@ export default function WasteCountPage() {
         .slice(0, 3)
         .map(r => {
           const maxQty = getActualDeliveryQty(r);
-          const total = Number(r.wasteCount || 0) + Number(r.sampleCount || 0);
-          return `「${r.productName}」（合計${total}個 / 最終入荷${maxQty}個）`;
+          const total = addQuarterQty(r.wasteCount, r.sampleCount || 0, { allowNegative: false });
+          return `「${r.productName}」（合計${formatQty(total)}個 / 最終入荷${formatQty(maxQty)}個）`;
         })
         .join('、');
       const moreSuffix = overLimitRecords.length > 3 ? ` 他${overLimitRecords.length - 3}品目` : '';
@@ -750,11 +843,15 @@ export default function WasteCountPage() {
             const style = getCategoryStyle(record.category, record.productCode);
             const showSubBadge = Boolean(record.subCategory && record.subCategory !== record.category);
             const actualDeliveryQty = getActualDeliveryQty(record);
-            const totalUsedQty = Number(record.wasteCount || 0) + Number(record.sampleCount || 0);
-            const maxWasteForItem = Math.max(0, actualDeliveryQty - Number(record.sampleCount || 0));
+            const totalUsedQty = addQuarterQty(record.wasteCount, record.sampleCount || 0, { allowNegative: false });
+            const maxWasteForItem = Math.max(0, addQuarterQty(actualDeliveryQty, -normalizeQuarterQty(record.sampleCount), { allowNegative: true }));
             const isOverLimit = totalUsedQty > actualDeliveryQty;
             const isDeliveryAtMin = actualDeliveryQty <= 0;
-            const isWasteAtMax = Number(record.wasteCount || 0) >= maxWasteForItem;
+            const isWasteAtMax = normalizeQuarterQty(record.wasteCount) >= maxWasteForItem;
+            const wasteDisplayValue =
+              wasteInputDrafts[record.productCode] !== undefined
+                ? wasteInputDrafts[record.productCode]
+                : formatQty(record.wasteCount);
             return (
               <div
                 id={`waste-card-${record.productCode}`}
@@ -793,31 +890,31 @@ export default function WasteCountPage() {
                     )}
                   </div>
 
-                  {/* 右: オーダー数 ＋ 納品差異バッジ ＋ 納品差異ステッパー［ー］［＋］ */}
+                  {/* 右: オーダー数 ＋ 納品差異バッジ ＋ 納品差異ステッパー［ー］［＋］［1/4］ */}
                   <div className="flex items-center gap-1 flex-shrink-0">
                     <span className="text-[10px] sm:text-xs font-semibold text-gray-500 whitespace-nowrap inline-flex items-baseline">
                       オーダー
                       <span className="text-lg sm:text-xl font-bold text-gray-900 mx-0.5 tabular-nums leading-none">
-                        {record.orderQuantity}
+                        {formatQty(record.orderQuantity)}
                       </span>
                       個
                     </span>
 
                     {/* 納品差異バッジ */}
-                    {(record.deliveryDiff || 0) !== 0 && (
+                    {normalizeQuarterQty(record.deliveryDiff, { allowNegative: true }) !== 0 && (
                       <span className="text-[10px] font-black px-1 py-0.2 rounded-md bg-red-100 text-red-700 border border-red-300 whitespace-nowrap tabular-nums">
-                        納品数{(record.deliveryDiff || 0) > 0 ? '+' : ''}{record.deliveryDiff}
+                        納品数{normalizeQuarterQty(record.deliveryDiff, { allowNegative: true }) > 0 ? '+' : ''}{formatQty(record.deliveryDiff)}
                       </span>
                     )}
 
-                    {/* 納品差異ステッパー［ー］［＋］（閲覧専用時は非表示） */}
+                    {/* 納品差異ステッパー［ー］［＋］［1/4］（閲覧専用時は非表示） */}
                     {!isReadOnly && (
                       <div className="flex items-center gap-0.5">
                         <RepeatButton
                           disabled={isDeliveryAtMin}
-                          onAction={() => adjustDeliveryDiff(record.productCode, -1)}
+                          onAction={() => stepDownDeliveryDiff(record.productCode)}
                           className="h-6 w-6 sm:h-7 sm:w-7 rounded-md bg-purple-100 hover:bg-purple-200 active:bg-purple-300 text-purple-900 font-black text-[11px] sm:text-xs flex items-center justify-center border border-purple-300"
-                          ariaLabel="納品数を1減らす"
+                          ariaLabel="納品数を減らす（端数時は整数へ繰り下げ）"
                         >
                           ー
                         </RepeatButton>
@@ -828,6 +925,15 @@ export default function WasteCountPage() {
                         >
                           ＋
                         </RepeatButton>
+                        <button
+                          type="button"
+                          onClick={() => adjustDeliveryDiff(record.productCode, 0.25)}
+                          className="ml-0.5 h-7 w-7 sm:h-8 sm:w-8 rounded-full bg-fuchsia-50 hover:bg-fuchsia-200 active:bg-fuchsia-300 text-purple-950 font-black text-[10px] sm:text-[11px] leading-none tracking-tighter flex items-center justify-center border-2 border-purple-400 select-none touch-manipulation active:scale-95 transition-transform flex-shrink-0"
+                          aria-label="納品数を0.25増やす"
+                          title="納品数を+0.25（1/4個）追加"
+                        >
+                          1/4
+                        </button>
                       </div>
                     )}
                   </div>
@@ -866,35 +972,36 @@ export default function WasteCountPage() {
                       title={isReadOnly ? '試食数（閲覧専用）' : '試食数を設定'}
                     >
                       <span>🍴</span>
-                      <span>{(record.sampleCount || 0) > 0 ? `試食: ${record.sampleCount}` : (isReadOnly ? '試食: 0' : '試食')}</span>
+                      <span>{normalizeQuarterQty(record.sampleCount) > 0 ? `試食: ${formatQty(record.sampleCount)}` : (isReadOnly ? '試食: 0' : '試食')}</span>
                     </button>
 
-                    {/* ロス数: [ 0 ] 個 [ー] [＋] */}
+                    {/* ロス数: [ 0 ] 個 [ー] [＋] [1/4] */}
                     <div className="flex items-center gap-0.5">
                       <span className="text-[10px] sm:text-xs font-bold text-gray-700 whitespace-nowrap">ロス:</span>
                       <div className={`flex items-center bg-gray-50 border rounded-md px-1.5 h-8 sm:h-9 ${isOverLimit ? 'border-red-400 bg-red-50' : 'border-gray-300'}`}>
                         <input
                           type="text"
-                          inputMode="numeric"
-                          pattern="[0-9]*"
+                          inputMode="decimal"
                           readOnly={isReadOnly}
-                          value={record.wasteCount}
-                          onChange={e => {
-                            if (isReadOnly) return;
-                            const val = e.target.value.replace(/[^0-9]/g, '');
-                            setWasteCountClamped(record.productCode, val === '' ? 0 : parseInt(val, 10));
+                          value={wasteDisplayValue}
+                          onChange={e => handleWasteInputChange(record.productCode, e.target.value)}
+                          onBlur={() => handleWasteInputBlur(record.productCode)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') {
+                              (e.currentTarget as HTMLInputElement).blur();
+                            }
                           }}
-                          className={`w-9 sm:w-11 text-center text-lg sm:text-xl font-black bg-transparent border-none p-0 focus:outline-none tabular-nums leading-none ${isOverLimit ? 'text-red-700' : 'text-gray-900'}`}
+                          className={`w-12 sm:w-14 text-center text-base sm:text-lg font-black bg-transparent border-none p-0 focus:outline-none tabular-nums leading-none ${isOverLimit ? 'text-red-700' : 'text-gray-900'}`}
                         />
                         <span className="text-[10px] sm:text-xs font-semibold text-gray-500 ml-0.5">個</span>
                       </div>
                       {!isReadOnly && (
                         <div className="flex items-center gap-0.5">
                           <RepeatButton
-                            disabled={record.wasteCount <= 0}
-                            onAction={() => adjustWasteCount(record.productCode, -1)}
+                            disabled={normalizeQuarterQty(record.wasteCount) <= 0}
+                            onAction={() => stepDownWasteCount(record.productCode)}
                             className="h-8 sm:h-9 w-7 sm:w-8 rounded-md bg-blue-100 hover:bg-blue-200 active:bg-blue-300 text-blue-900 font-black text-sm flex items-center justify-center border border-blue-300"
-                            ariaLabel="ロス数を1減らす"
+                            ariaLabel="ロス数を減らす（端数時は整数へ繰り下げ）"
                           >
                             ー
                           </RepeatButton>
@@ -906,6 +1013,16 @@ export default function WasteCountPage() {
                           >
                             ＋
                           </RepeatButton>
+                          <button
+                            type="button"
+                            disabled={isWasteAtMax}
+                            onClick={() => adjustWasteCount(record.productCode, 0.25)}
+                            className="ml-0.5 h-8 w-8 sm:h-9 sm:w-9 rounded-full bg-sky-100 hover:bg-sky-200 active:bg-sky-300 text-sky-950 font-black text-[11px] sm:text-xs leading-none tracking-tighter flex items-center justify-center border-2 border-sky-400 select-none touch-manipulation active:scale-95 transition-transform disabled:opacity-30 disabled:pointer-events-none flex-shrink-0"
+                            aria-label="ロス数を0.25増やす"
+                            title="ロス数を+0.25（1/4個）追加"
+                          >
+                            1/4
+                          </button>
                         </div>
                       )}
                     </div>
@@ -941,7 +1058,7 @@ export default function WasteCountPage() {
                   <div className="mt-1.5 px-2 py-1 rounded-md bg-red-100 border border-red-300 text-red-800 text-[11px] font-bold flex items-center gap-1">
                     <AlertCircle className="w-3.5 h-3.5 text-red-600 flex-shrink-0" />
                     <span>
-                      ロス({record.wasteCount})＋試食({record.sampleCount || 0})＝{totalUsedQty}個が最終入荷数({actualDeliveryQty}個)を超えています
+                      ロス({formatQty(record.wasteCount)})＋試食({formatQty(record.sampleCount || 0)})＝{formatQty(totalUsedQty)}個が最終入荷数({formatQty(actualDeliveryQty)}個)を超えています
                     </span>
                   </div>
                 )}
@@ -1153,50 +1270,81 @@ export default function WasteCountPage() {
                 {sampleModalTarget?.productName}
               </p>
               <p className="text-xs text-gray-500">
-                カットして試食提供した数量を1個単位で登録できます。
+                カットして試食提供した数量を1個・1/4個（0.25）単位で登録できます。
               </p>
               <p className="text-[11px] font-bold text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1 inline-block">
-                登録可能上限: {sampleModalMaxSample}個（最終入荷 {sampleModalActualDelivery}個 − ロス {sampleModalTarget?.wasteCount || 0}個）
+                登録可能上限: {formatQty(sampleModalMaxSample)}個（最終入荷 {formatQty(sampleModalActualDelivery)}個 − ロス {formatQty(sampleModalTarget?.wasteCount || 0)}個）
               </p>
 
-              {/* 試食数パネル（直接入力可能） */}
+              {/* 試食数パネル（直接入力可能・0.25単位対応） */}
               <div className="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-4 flex flex-col items-center justify-center">
                 <span className="text-[10px] font-bold text-emerald-800 mb-1">試食数</span>
                 <div className="flex items-center justify-center">
                   <input
                     type="text"
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    value={tempSampleCount}
+                    inputMode="decimal"
+                    value={tempSampleInput}
                     onChange={e => {
-                      const val = e.target.value.replace(/[^0-9]/g, '');
-                      const parsed = val === '' ? 0 : parseInt(val, 10);
-                      setTempSampleCount(Math.min(sampleModalMaxSample, Math.max(0, parsed)));
+                      const sanitized = sanitizeDecimalInput(e.target.value);
+                      setTempSampleInput(sanitized);
+                      if (sanitized === '') {
+                        setTempSampleCount(0);
+                        return;
+                      }
+                      if (!sanitized.endsWith('.')) {
+                        const parsed = Number(sanitized);
+                        if (Number.isFinite(parsed)) {
+                          const clamped = Math.min(sampleModalMaxSample, normalizeQuarterQty(parsed));
+                          setTempSampleCount(normalizeQuarterQty(clamped));
+                        }
+                      }
                     }}
-                    className="text-5xl font-black text-emerald-950 bg-transparent text-center w-24 outline-none tabular-nums"
+                    onBlur={() => {
+                      const parsed = tempSampleInput === '' || tempSampleInput === '.' ? 0 : Number(tempSampleInput);
+                      const clamped = Math.min(sampleModalMaxSample, normalizeQuarterQty(Number.isFinite(parsed) ? parsed : 0));
+                      const finalVal = normalizeQuarterQty(clamped);
+                      setTempSampleCount(finalVal);
+                      setTempSampleInput(formatQty(finalVal));
+                    }}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        (e.currentTarget as HTMLInputElement).blur();
+                      }
+                    }}
+                    className="text-4xl sm:text-5xl font-black text-emerald-950 bg-transparent text-center w-32 outline-none tabular-nums"
                   />
                   <span className="text-lg font-bold text-emerald-800 ml-1">個</span>
                 </div>
               </div>
 
-              {/* 1個単位ステッパー［ー］［＋］（左にー、右に＋。長押しで連続増減） */}
-              <div className="flex items-center justify-center gap-3 pt-1">
+              {/* ステッパー［ー 1個］［＋ 1個］［1/4］（ーは案A：端数時は整数へ繰り下げ、1/4は単発+0.25） */}
+              <div className="flex items-center justify-center gap-2 pt-1">
                 <RepeatButton
                   disabled={tempSampleCount <= 0}
-                  onAction={() => setTempSampleCount(prev => Math.max(0, prev - 1))}
-                  className="h-12 w-20 rounded-xl bg-emerald-100 hover:bg-emerald-200 active:bg-emerald-300 text-emerald-950 font-black text-xl flex items-center justify-center border-2 border-emerald-300 shadow-xs"
-                  ariaLabel="1個減らす"
+                  onAction={() => updateTempSample(prev => stepDownWhole(prev, 0))}
+                  className="h-12 px-4 rounded-xl bg-emerald-100 hover:bg-emerald-200 active:bg-emerald-300 text-emerald-950 font-black text-lg flex items-center justify-center border-2 border-emerald-300 shadow-xs whitespace-nowrap"
+                  ariaLabel="試食数を減らす（端数時は整数へ繰り下げ）"
                 >
                   ー 1個
                 </RepeatButton>
                 <RepeatButton
                   disabled={tempSampleCount >= sampleModalMaxSample}
-                  onAction={() => setTempSampleCount(prev => Math.min(sampleModalMaxSample, prev + 1))}
-                  className="h-12 w-20 rounded-xl bg-emerald-100 hover:bg-emerald-200 active:bg-emerald-300 text-emerald-950 font-black text-xl flex items-center justify-center border-2 border-emerald-300 shadow-xs"
+                  onAction={() => updateTempSample(prev => Math.min(sampleModalMaxSample, addQuarterQty(prev, 1, { allowNegative: false })))}
+                  className="h-12 px-4 rounded-xl bg-emerald-100 hover:bg-emerald-200 active:bg-emerald-300 text-emerald-950 font-black text-lg flex items-center justify-center border-2 border-emerald-300 shadow-xs whitespace-nowrap"
                   ariaLabel="1個増やす"
                 >
                   ＋ 1個
                 </RepeatButton>
+                <button
+                  type="button"
+                  disabled={tempSampleCount >= sampleModalMaxSample}
+                  onClick={() => updateTempSample(prev => Math.min(sampleModalMaxSample, addQuarterQty(prev, 0.25, { allowNegative: false })))}
+                  className="h-12 w-12 rounded-full bg-teal-100 hover:bg-teal-200 active:bg-teal-300 text-teal-950 font-black text-base leading-none tracking-tighter flex items-center justify-center border-2 border-teal-400 shadow-xs select-none touch-manipulation active:scale-95 transition-transform disabled:opacity-30 disabled:pointer-events-none flex-shrink-0"
+                  aria-label="試食数を0.25増やす"
+                  title="試食数を+0.25（1/4個）追加"
+                >
+                  1/4
+                </button>
               </div>
 
               {/* クイック加算ボタン */}
@@ -1204,7 +1352,7 @@ export default function WasteCountPage() {
                 <button
                   type="button"
                   disabled={tempSampleCount >= sampleModalMaxSample}
-                  onClick={() => setTempSampleCount(prev => Math.min(sampleModalMaxSample, prev + 1))}
+                  onClick={() => updateTempSample(prev => Math.min(sampleModalMaxSample, addQuarterQty(prev, 1, { allowNegative: false })))}
                   className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 disabled:opacity-40 text-gray-800 text-xs font-bold rounded-lg border"
                 >
                   +1個
@@ -1212,7 +1360,7 @@ export default function WasteCountPage() {
                 <button
                   type="button"
                   disabled={tempSampleCount >= sampleModalMaxSample}
-                  onClick={() => setTempSampleCount(prev => Math.min(sampleModalMaxSample, prev + 2))}
+                  onClick={() => updateTempSample(prev => Math.min(sampleModalMaxSample, addQuarterQty(prev, 2, { allowNegative: false })))}
                   className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 disabled:opacity-40 text-gray-800 text-xs font-bold rounded-lg border"
                 >
                   +2個
@@ -1220,7 +1368,7 @@ export default function WasteCountPage() {
                 <button
                   type="button"
                   disabled={tempSampleCount >= sampleModalMaxSample}
-                  onClick={() => setTempSampleCount(prev => Math.min(sampleModalMaxSample, prev + 5))}
+                  onClick={() => updateTempSample(prev => Math.min(sampleModalMaxSample, addQuarterQty(prev, 5, { allowNegative: false })))}
                   className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 disabled:opacity-40 text-gray-800 text-xs font-bold rounded-lg border"
                 >
                   +5個

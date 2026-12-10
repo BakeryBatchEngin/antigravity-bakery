@@ -5,6 +5,7 @@ import { resolveLossStoreId } from '@/lib/lossStore';
 import { parseOrderSheet, getOrderWorkbookSheets } from '@/lib/parseOrderSheet';
 import { logActivity } from '@/lib/logger';
 import { normalizeProductName, normalizeWithoutPunctuation, cleanTrimming, extractBaseProductName } from '@/lib/productNormalizer';
+import { addQuarterQty, normalizeQuarterQty } from '@/lib/quantityUtils';
 
 // オーダー表の取込API
 //   mode=get-sheets : アップロードされたExcel内の全シート名一覧を返す
@@ -217,15 +218,17 @@ export async function POST(req: Request) {
         continue;
       }
 
-      // 同一コードがあれば合算
+      // 同一コードがあれば合算（0.25単位で安全に加算）
       const existing = aggregated.get(resolvedCode);
       if (existing) {
-        existing.quantities = existing.quantities.map((q, i) => q + row.quantities[i]);
+        existing.quantities = existing.quantities.map((q, i) =>
+          addQuarterQty(q, row.quantities[i], { allowNegative: false })
+        );
       } else {
         aggregated.set(resolvedCode, {
           productCode: resolvedCode,
           productName: resolvedName,
-          quantities: [...row.quantities],
+          quantities: row.quantities.map(q => normalizeQuarterQty(q)),
         });
       }
     }
@@ -251,7 +254,7 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           error: '有効な商品発注データが1件も見つかりませんでした。',
-          details: '販売商品マスタに登録されている商品で、発注数（1個以上）が入力された行をご確認ください。',
+          details: '販売商品マスタに登録されている商品で、発注数（0.25個以上）が入力された行をご確認ください。',
         },
         { status: 400 }
       );
@@ -269,12 +272,12 @@ export async function POST(req: Request) {
 
     const existingDates: string[] = Array.from(new Set((existingRows || []).map(r => r.order_date)));
 
-    // 既存データを Map 化して重複（かぶり）商品を正確に検出
+    // 既存データを Map 化して重複（かぶり）商品を正確に検出（PostgreSQL NUMERIC の文字列返却を数値化）
     const existingProductMap = new Map<string, { product_name: string; quantity: number }>();
     for (const er of existingRows) {
       existingProductMap.set(`${er.order_date}___${er.product_code}`, {
         product_name: er.product_name,
-        quantity: er.quantity,
+        quantity: normalizeQuarterQty(er.quantity),
       });
     }
 
@@ -339,12 +342,12 @@ export async function POST(req: Request) {
       effectiveStoreId,
       user.role,
       async (txDb) => {
-        // 登録用データの作成
+        // 登録用データの作成（0.25個以上の発注をすべて登録）
         const toInsert: any[] = [];
         for (const row of rows) {
           for (let i = 0; i < parsed.dates.length; i++) {
-            const qty = row.quantities[i];
-            if (qty >= 1) {
+            const qty = normalizeQuarterQty(row.quantities[i]);
+            if (qty > 0) {
               toInsert.push([effectiveStoreId, parsed.dates[i].date, row.productCode, row.productName, qty]);
               ordersCount++;
             }

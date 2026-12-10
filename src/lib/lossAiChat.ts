@@ -118,11 +118,11 @@ v_daily AS (
     b.*,
     (b.order_qty + b.delivery_diff) AS delivered_qty,
     CASE WHEN b.waste_recorded THEN (b.order_qty + b.delivery_diff - b.waste_qty - b.sample_qty) ELSE 0 END AS sold_qty,
-    (b.order_qty * b.price) AS order_amount,
-    ((b.order_qty + b.delivery_diff) * b.price) AS delivered_amount,
-    CASE WHEN b.waste_recorded THEN (b.order_qty + b.delivery_diff - b.waste_qty - b.sample_qty) * b.price ELSE 0 END AS sold_amount,
-    (b.waste_qty * b.price) AS waste_amount,
-    (b.sample_qty * b.price) AS sample_amount,
+    ROUND((b.order_qty * b.price)::numeric) AS order_amount,
+    ROUND(((b.order_qty + b.delivery_diff) * b.price)::numeric) AS delivered_amount,
+    CASE WHEN b.waste_recorded THEN ROUND(((b.order_qty + b.delivery_diff - b.waste_qty - b.sample_qty) * b.price)::numeric) ELSE 0 END AS sold_amount,
+    ROUND((b.waste_qty * b.price)::numeric) AS waste_amount,
+    ROUND((b.sample_qty * b.price)::numeric) AS sample_amount,
     CASE WHEN b.waste_recorded THEN (b.order_qty + b.delivery_diff - b.waste_qty - b.sample_qty) * b.cost_price ELSE 0 END AS sold_cost,
     (b.waste_qty * b.cost_price) AS waste_cost,
     (b.sample_qty * b.cost_price) AS sample_cost
@@ -146,19 +146,20 @@ export const SCHEMA_DESCRIPTION = `
    target_date (TEXT 'YYYY-MM-DD'。日付計算が必要なら target_date::date),
    product_code, product_name, category(大カテゴリー), sub_category(中カテゴリー・生地の種類),
    price(売価・円), cost_price(商品原価・円、小数2桁まで対応。0は未登録),
-   order_qty(オーダー数。オーダー表優先),
-   order_table_qty(当初の販売オーダー表に記録された発注数),
-   waste_table_qty(店舗がロスパン登録時に入力した発注数),
+   order_qty(オーダー数。0.25個単位の小数を含む。オーダー表優先),
+   order_table_qty(当初の販売オーダー表に記録された発注数。0.25個単位の小数を含む),
+   waste_table_qty(店舗がロスパン登録時に入力した発注数。0.25個単位の小数を含む),
    is_order_mismatched(オーダー表とロス登録側の発注数に差異・入力齟齬がある場合 true),
-   delivery_diff(納品差異), delivered_qty(納品数=オーダー+差異),
-   waste_qty(ロス数), sample_qty(試食数), sold_qty(販売数),
-   order_amount(オーダー金額・売価), delivered_amount(納品金額・売価), sold_amount(販売金額・売価),
-   waste_amount(ロス金額・売価), sample_amount(試食金額・売価),
+   delivery_diff(納品差異。0.25個単位の小数を含む), delivered_qty(納品数=オーダー+差異),
+   waste_qty(ロス数。0.25個単位の小数を含む), sample_qty(試食数。0.25個単位の小数を含む), sold_qty(販売数。0.25個単位の小数を含む),
+   order_amount(オーダー金額・売価・明細ごとに円単位四捨五入済み), delivered_amount(納品金額・売価・明細ごとに円単位四捨五入済み), sold_amount(販売金額・売価・明細ごとに円単位四捨五入済み),
+   waste_amount(ロス金額・売価・明細ごとに円単位四捨五入済み), sample_amount(試食金額・売価・明細ごとに円単位四捨五入済み),
    sold_cost(販売原価), waste_cost(ロス原価 = waste_qty * cost_price), sample_cost(試食原価 = sample_qty * cost_price),
    sold_out_time(完売時刻 'HH:MM' または NULL), store_comment(店長コメント),
    waste_recorded(その店舗のその日にロス入力が行われていれば true)
    ※ ロス入力前の日（waste_recorded=false）は sold_qty / sold_amount / sold_cost が 0 になります。
    ※ 「売上」= sold_amount、「ロス率（売価ベース）」= waste_amount / sold_amount、「対売上ロス原価率」= waste_cost / sold_amount（sold_amountの合計が0のときはNULL）。
+   ※ 数量（order_qty, delivery_diff, delivered_qty, waste_qty, sample_qty, sold_qty）は 0.25 単位の小数を取り得ます。SQL内で ::int や CAST(... AS INTEGER) へ変換・切り捨てしないでください。
    ※ 原価の合計金額（ロス原価・試食原価・販売原価）は、SUM(waste_cost) を最後に ROUND(SUM(waste_cost)) で円単位（整数）に四捨五入して返してください。
 
 4) v_order_days … オーダーが登録済みの (store_id, target_date) の一覧
@@ -280,7 +281,8 @@ ${SCHEMA_DESCRIPTION}
 - 並び替え（ORDER BY）と件数制限（LIMIT）を適切に付ける。ランキングは指定件数（例: 20個）を LIMIT に反映。
 - ロス率や構成比は百分率の数値（例: 3.25）にして ROUND(...,2) で丸め、列名は「ロス率(%)」のようにしない（ダブルクォート不可のため）。別名は ロス率パーセント のように記号を使わない名前にする。
 - 0除算は NULLIF(分母,0) で避ける。
-- 売上の集計は sold_amount、売価ベースのロスは waste_amount、原価ベースのロス（ロス原価）は ROUND(SUM(waste_cost))、試食原価は ROUND(SUM(sample_cost))、数量は sold_qty / waste_qty を使う。
+- 売上の集計は SUM(sold_amount)、売価ベースのロスは SUM(waste_amount)、原価ベースのロス（ロス原価）は ROUND(SUM(waste_cost))、試食原価は ROUND(SUM(sample_cost))、数量は SUM(sold_qty) / SUM(waste_qty) を使う。
+- 数量（order_qty, delivery_diff, delivered_qty, waste_qty, sample_qty, sold_qty）は 0.25 単位の小数を含むため、::int や CAST(... AS INTEGER) や TRUNC で整数へ切り捨てず、小数第2位までの実数（そのまま SUM、または必要時 ROUND(SUM(...), 2)）で返す。金額も整数キャストせず ROUND(SUM(...)) を使う。
 - 対売上ロス原価率は ROUND(SUM(waste_cost) * 100.0 / NULLIF(SUM(sold_amount), 0), 2) で求める。
 - 大カテゴリー別は category、生地別（中カテゴリー別）は sub_category で GROUP BY する。
 - 原価未登録の商品は cost_price <= 0 で判定できる。ロス原価の集計時に原価未登録（0円）の商品が含まれる可能性がある場合は、その旨を回答文に簡潔に補足する。

@@ -3,6 +3,7 @@ import { getDb } from '@/lib/db';
 import { getSessionUser } from '@/lib/session';
 import { resolveLossStoreId } from '@/lib/lossStore';
 import { buildCategoryGroupsFromRows, createCategoryComparator } from '@/lib/productCategories';
+import { normalizeQuarterQty } from '@/lib/quantityUtils';
 
 export async function GET(req: Request) {
   try {
@@ -99,12 +100,12 @@ export async function GET(req: Request) {
       return {
         productCode: code,
         productName: master?.product_name || order?.product_name || waste?.product_name || '（名称不明）',
-        orderQuantity: Number(order?.order_quantity || 0),
-        wasteCount: Number(waste?.waste_count || 0),
+        orderQuantity: normalizeQuarterQty(order?.order_quantity ?? 0),
+        wasteCount: normalizeQuarterQty(waste?.waste_count ?? 0),
         soldOutTime: waste?.sold_out_time || '',
         comment: waste?.comment || '',
-        deliveryDiff: Number(waste?.delivery_diff || 0),
-        sampleCount: Number(waste?.sample_count || 0),
+        deliveryDiff: normalizeQuarterQty(waste?.delivery_diff ?? 0, { allowNegative: true }),
+        sampleCount: normalizeQuarterQty(waste?.sample_count ?? 0),
         category: master?.category || '',
         subCategory: master?.sub_category || '',
         characteristics: master?.characteristics || '',

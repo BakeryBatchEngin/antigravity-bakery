@@ -28,6 +28,7 @@ import LossTrendChart from '@/components/analytics/LossTrendChart';
 import LossAiChatSection from '@/components/LossAiChatSection';
 import { getWeekInfoFromDate } from '@/lib/lossWeekUtils';
 import { formatCostNumber } from '@/lib/productCategories';
+import { formatQty, formatQtyLocale } from '@/lib/quantityUtils';
 
 // ==========================================
 // 型定義
@@ -387,16 +388,16 @@ export default function LossAnalyticsPage() {
             `"${(r.subCategory || '').replace(/"/g, '""')}"`,
             r.price,
             r.costPrice,
-            r.orderQty,
+            formatQty(r.orderQty),
             r.orderAmount,
-            r.deliveryDiff,
+            formatQty(r.deliveryDiff),
             r.actualDeliveryAmount,
-            r.soldQty,
+            formatQty(r.soldQty),
             r.soldAmount,
-            r.wasteCount,
+            formatQty(r.wasteCount),
             r.wasteAmount,
             r.wasteCost,
-            r.sampleCount,
+            formatQty(r.sampleCount),
             r.sampleAmount,
             r.sampleCost,
             r.soldOutTime,
@@ -483,7 +484,7 @@ export default function LossAnalyticsPage() {
       for (let i = 0; i < 5; i++) {
         const item = rankings.topSales[i];
         if (item) {
-          lines.push(`"売上${i + 1}位商品","${item.productName}",${item.soldAmount},"${item.soldQty}個"`);
+          lines.push(`"売上${i + 1}位商品","${item.productName}",${item.soldAmount},"${formatQty(item.soldQty)}個"`);
         } else {
           lines.push(`"売上${i + 1}位商品","-"`);
         }
@@ -494,7 +495,7 @@ export default function LossAnalyticsPage() {
         const item = rankings.topWaste[i];
         if (item) {
           lines.push(
-            `"ロス額（売価）${i + 1}位商品","${item.productName}",${item.wasteAmount},"原価:${item.wasteCost}円","${item.wasteCount}個","${(item.wasteRate * 100).toFixed(2)}%"`
+            `"ロス額（売価）${i + 1}位商品","${item.productName}",${item.wasteAmount},"原価:${item.wasteCost}円","${formatQty(item.wasteCount)}個","${(item.wasteRate * 100).toFixed(2)}%"`
           );
         } else {
           lines.push(`"ロス額（売価）${i + 1}位商品","-"`);
@@ -507,7 +508,7 @@ export default function LossAnalyticsPage() {
         const item = topWasteByCost[i];
         if (item) {
           lines.push(
-            `"ロス原価${i + 1}位商品","${item.productName}",${item.wasteCost},"売価:${item.wasteAmount}円","${item.wasteCount}個","${(item.wasteRate * 100).toFixed(2)}%"`
+            `"ロス原価${i + 1}位商品","${item.productName}",${item.wasteCost},"売価:${item.wasteAmount}円","${formatQty(item.wasteCount)}個","${(item.wasteRate * 100).toFixed(2)}%"`
           );
         } else {
           lines.push(`"ロス原価${i + 1}位商品","-"`);
@@ -1119,7 +1120,7 @@ export default function LossAnalyticsPage() {
                             )}
                           </td>
                           <td className="py-2 px-2 text-right font-bold text-gray-900 tabular-nums">
-                            {row.orderQty > 0 ? row.orderQty : ''}
+                            {row.orderQty > 0 ? formatQty(row.orderQty) : ''}
                           </td>
                           <td className="py-2 px-2 text-right font-medium text-gray-700 tabular-nums">
                             {row.orderAmount > 0 ? row.orderAmount.toLocaleString() : ''}
@@ -1134,14 +1135,14 @@ export default function LossAnalyticsPage() {
                             }`}
                           >
                             {row.deliveryDiff !== 0
-                              ? (row.deliveryDiff > 0 ? `+${row.deliveryDiff}` : row.deliveryDiff)
+                              ? (row.deliveryDiff > 0 ? `+${formatQty(row.deliveryDiff)}` : formatQty(row.deliveryDiff))
                               : '-'}
                           </td>
                           <td className="py-2 px-2 text-right font-bold text-slate-800 bg-slate-100/50 tabular-nums">
                             {row.actualDeliveryAmount > 0 ? row.actualDeliveryAmount.toLocaleString() : ''}
                           </td>
                           <td className="py-2 px-2 text-right font-bold text-emerald-950 bg-emerald-50/50 tabular-nums">
-                            {row.soldQty > 0 ? row.soldQty : 0}
+                            {row.soldQty > 0 ? formatQty(row.soldQty) : 0}
                           </td>
                           <td className="py-2 px-2 text-right font-black text-emerald-900 bg-emerald-50/50 tabular-nums">
                             {row.soldAmount > 0 ? row.soldAmount.toLocaleString() : 0}
@@ -1151,7 +1152,7 @@ export default function LossAnalyticsPage() {
                               row.wasteCount > 0 ? 'text-rose-950 font-black' : 'text-gray-400'
                             }`}
                           >
-                            {row.wasteCount > 0 ? row.wasteCount : '-'}
+                            {row.wasteCount > 0 ? formatQty(row.wasteCount) : '-'}
                           </td>
                           <td
                             className={`py-2 px-2 text-right font-bold tabular-nums bg-rose-50/40 ${
@@ -1172,7 +1173,7 @@ export default function LossAnalyticsPage() {
                               : '-'}
                           </td>
                           <td className="py-2 px-2 text-right font-medium text-amber-900 bg-amber-50/40 tabular-nums">
-                            {row.sampleCount > 0 ? row.sampleCount : '-'}
+                            {row.sampleCount > 0 ? formatQty(row.sampleCount) : '-'}
                           </td>
                           <td className="py-2 px-2 text-right font-medium text-amber-900 bg-amber-50/40 tabular-nums">
                             {row.sampleAmount > 0 ? row.sampleAmount.toLocaleString() : '-'}
@@ -1587,7 +1588,7 @@ export default function LossAnalyticsPage() {
                               ¥{item.soldAmount.toLocaleString()}
                             </p>
                             <span className="text-[10px] text-gray-500">
-                              {item.soldQty.toLocaleString()}個
+                              {formatQtyLocale(item.soldQty)}個
                             </span>
                           </div>
                         </div>
@@ -1686,7 +1687,7 @@ export default function LossAnalyticsPage() {
                                     原価 ¥{(item.wasteCost || 0).toLocaleString()}
                                   </p>
                                   <p className="text-[10px] text-rose-700 font-semibold">
-                                    売価 ¥{item.wasteAmount.toLocaleString()} / {item.wasteCount}個
+                                    売価 ¥{item.wasteAmount.toLocaleString()} / {formatQtyLocale(item.wasteCount)}個
                                   </p>
                                 </>
                               ) : (
@@ -1700,7 +1701,7 @@ export default function LossAnalyticsPage() {
                                       : '原価未登録'}
                                   </p>
                                   <span className="text-[10px] text-rose-700 font-bold">
-                                    {item.wasteCount}個 ({(item.wasteRate * 100).toFixed(1)}%)
+                                    {formatQtyLocale(item.wasteCount)}個 ({(item.wasteRate * 100).toFixed(1)}%)
                                   </span>
                                 </>
                               )}
