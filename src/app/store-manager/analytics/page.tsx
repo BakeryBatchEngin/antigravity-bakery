@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -22,9 +23,11 @@ import {
   Timer,
   Layers,
   Store,
+  Table2,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import LossTrendChart from '@/components/analytics/LossTrendChart';
+import WeeklyProductOrderWasteTable, { type WeeklyProductMatrixRow } from '@/components/analytics/WeeklyProductOrderWasteTable';
 import LossAiChatSection from '@/components/LossAiChatSection';
 import { getWeekInfoFromDate } from '@/lib/lossWeekUtils';
 import { formatCostNumber } from '@/lib/productCategories';
@@ -37,6 +40,14 @@ import { formatQty, formatQtyLocale } from '@/lib/quantityUtils';
 // 日次モード用型定義
 interface DailySummaryData {
   soldAmount: number;
+  estimatedSoldAmount?: number;
+  salesSource?: 'actual' | 'estimated' | 'unrecorded';
+  actualSalesInfo?: {
+    netSales: number;
+    taxAmount: number | null;
+    grossSales: number | null;
+    inputMethod: string;
+  } | null;
   orderAmount: number;
   deliveryAmount: number;
   wasteAmount: number;
@@ -94,6 +105,10 @@ interface DailyAnalyticsData {
 // 期間（週・月・年）モード用型定義
 interface PeriodMetric {
   soldAmount: number;
+  estimatedSoldAmount?: number;
+  actualSalesDays?: number;
+  estimatedSalesDays?: number;
+  salesSource?: 'actual' | 'mixed' | 'estimated' | 'unrecorded';
   orderAmount: number;
   deliveryAmount: number;
   wasteAmount: number;
@@ -182,6 +197,7 @@ interface PeriodAnalyticsData {
     topEarlySoldOut: TopEarlySoldOutItem[];
   };
   categoryBreakdown: CategoryBreakdownItem[];
+  weeklyProductMatrix?: WeeklyProductMatrixRow[];
 }
 
 // ==========================================
@@ -189,6 +205,7 @@ interface PeriodAnalyticsData {
 // ==========================================
 export default function LossAnalyticsPage() {
   const { user, stores, activeStoreId } = useAuth();
+  const router = useRouter();
   const canSwitchStore =
     user?.role === 'company_loss_manager' ||
     user?.role === 'area_loss_manager' ||
@@ -197,8 +214,18 @@ export default function LossAnalyticsPage() {
     user?.role === 'super_admin';
   const canUseMultiStoreAi = canSwitchStore;
 
-  // 表示モード (day | week | month | year)
+  // 表示モード (day | week | month | year) ※単店・全店合算の解析に特化
   const [mode, setMode] = useState<'day' | 'week' | 'month' | 'year'>('week');
+
+  // 旧URL ?mode=all-stores へのアクセスは独立した全店一覧ページへ遷移
+  useEffect(() => {
+    if (typeof window !== 'undefined' && canSwitchStore) {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get('mode') === 'all-stores') {
+        router.replace('/store-manager/all-stores');
+      }
+    }
+  }, [canSwitchStore, router]);
 
   // 店舗選択 (ロスマネージャーの場合: 'all' または storeId)
   const [selectedStoreId, setSelectedStoreId] = useState<string>(() => {
@@ -588,7 +615,7 @@ export default function LossAnalyticsPage() {
             </div>
 
             {/* モード切替タブ (日次・週次・月次・年次) */}
-            <div className="inline-flex p-1 bg-gray-100 rounded-xl text-xs font-bold">
+            <div className="inline-flex p-1 bg-gray-100 rounded-xl text-xs font-bold flex-wrap">
               <button
                 type="button"
                 onClick={() => setMode('day')}
@@ -634,6 +661,16 @@ export default function LossAnalyticsPage() {
                 年次
               </button>
             </div>
+
+            {canSwitchStore && (
+              <Link
+                href="/store-manager/all-stores"
+                className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-1 transition-colors"
+              >
+                <Table2 className="w-3.5 h-3.5" />
+                <span>全店一覧へ</span>
+              </Link>
+            )}
           </div>
 
           {/* 右側: 店舗選択（ロスマネージャーのみ） ＋ 期間セレクタ ＋ CSV出力 */}
@@ -809,7 +846,7 @@ export default function LossAnalyticsPage() {
             )}
           </div>
           <div className="text-[11px] text-gray-400">
-            {mode === 'day' && '日次明細・AI分析'}
+            {mode === 'day' && '日次明細・実売上・AI分析'}
             {mode === 'week' && '週別7日間（月〜日）の推移・集計'}
             {mode === 'month' && '月別（各週）の推移・集計'}
             {mode === 'year' && '年間（1〜12月）の推移・集計'}
@@ -835,7 +872,7 @@ export default function LossAnalyticsPage() {
           /* =========================================================
              A. 日次モード（従来の詳細テーブル ＋ AIコメントカード）
              ========================================================= */
-          !dayData || dayData.rows.length === 0 ? (
+          !dayData || (dayData.rows.length === 0 && dayData.summary.salesSource !== 'actual') ? (
             <div className="space-y-4">
               <div className="bg-white rounded-2xl shadow-sm border p-12 text-center text-gray-500 space-y-3">
                 <ShoppingBag className="w-12 h-12 text-gray-300 mx-auto" />
@@ -892,9 +929,17 @@ export default function LossAnalyticsPage() {
 
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     <div className="bg-emerald-50/80 border border-emerald-200/80 rounded-xl p-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-emerald-800">販売総額</span>
-                        {dayData.isWasteRecorded === false && (
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-bold text-emerald-800">パン販売総額</span>
+                        {dayData.summary.salesSource === 'actual' ? (
+                          <span className="text-[10px] font-black px-1.5 py-0.2 rounded-full bg-emerald-600 text-white">
+                            レジ実売上
+                          </span>
+                        ) : dayData.summary.salesSource === 'estimated' ? (
+                          <span className="text-[10px] font-black px-1.5 py-0.2 rounded-full bg-amber-200 text-amber-950">
+                            推計(未入力)
+                          </span>
+                        ) : (
                           <span className="text-[10px] font-black px-1.5 py-0.2 rounded-full bg-amber-200 text-amber-950">
                             未確定
                           </span>
@@ -904,9 +949,11 @@ export default function LossAnalyticsPage() {
                         ¥{dayData.summary.soldAmount.toLocaleString()}
                       </p>
                       <span className="text-[10px] text-emerald-700 font-medium">
-                        {dayData.isWasteRecorded === false
-                          ? '（閉店後のロス登録で確定）'
-                          : '（税抜 売上実績）'}
+                        {dayData.summary.salesSource === 'actual'
+                          ? '（レジ税抜・ロス率の基準）'
+                          : dayData.summary.salesSource === 'estimated'
+                          ? '（実売上未入力のため計算値）'
+                          : '（閉店後の登録で確定）'}
                       </span>
                     </div>
 
@@ -972,7 +1019,14 @@ export default function LossAnalyticsPage() {
                     </div>
                   </div>
 
-                  {/* 原価未登録商品の注意表示 */}
+                  {/* 実売上未入力日の補完注意表示（日次モード） */}
+                  {dayData.summary.salesSource === 'estimated' && (
+                    <p className="mt-2.5 text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 font-semibold">
+                      ※本日はレジ実売上が未入力のため、従来の計算売上（推計値）で集計しています。
+                    </p>
+                  )}
+
+                {/* 原価未登録商品の注意表示 */}
                   {(dayData.summary.unregisteredCostCount || 0) > 0 && (
                     <p className="mt-2.5 text-[11px] text-amber-800 bg-amber-50/80 border border-amber-200/80 rounded-lg px-2.5 py-1.5 font-medium">
                       ※原価未登録の商品あり（{dayData.summary.unregisteredCostCount}品目）— 未登録商品は0円として集計しています（販売商品マスタから原価を登録できます）
@@ -1052,7 +1106,10 @@ export default function LossAnalyticsPage() {
                   <div>
                     <h3 className="text-base font-bold text-gray-900">商品別 詳細実績一覧</h3>
                     <p className="text-xs text-gray-500">
-                      売価・原価・オーダー・納品差分・販売・ロス（売価／原価）・試食（売価／原価）・完売グラフ
+                      売価・原価・オーダー・納品差分・推計販売・ロス（売価／原価）・試食（売価／原価）・完売グラフ
+                      <span className="ml-2 text-amber-800 font-semibold">
+                        ※商品別の販売数・販売金額はオーダーとロス数からの推計値（計算値）のため、レジ実売上とは値引等で差が出ます。
+                      </span>
                     </p>
                   </div>
                 </div>
@@ -1070,10 +1127,10 @@ export default function LossAnalyticsPage() {
                         <th className="py-2.5 px-2 text-right whitespace-nowrap">納品差分</th>
                         <th className="py-2.5 px-2 text-right whitespace-nowrap bg-slate-200/60">展開金額</th>
                         <th className="py-2.5 px-2 text-right whitespace-nowrap bg-emerald-100/60 text-emerald-950">
-                          販売数
+                          推計販売数
                         </th>
                         <th className="py-2.5 px-2 text-right whitespace-nowrap bg-emerald-100/60 text-emerald-950">
-                          販売金額
+                          推計販売額(計算)
                         </th>
                         <th className="py-2.5 px-2 text-right whitespace-nowrap bg-rose-100/50 text-rose-950">
                           ロス数
@@ -1256,11 +1313,28 @@ export default function LossAnalyticsPage() {
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                   {/* 販売総額 */}
                   <div className="bg-emerald-50/80 border border-emerald-200/80 rounded-xl p-3.5">
-                    <span className="text-xs font-bold text-emerald-800">販売総額</span>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-bold text-emerald-800">パン販売総額</span>
+                      {periodData.summary.salesSource === 'actual' ? (
+                        <span className="text-[10px] font-black px-1.5 py-0.2 rounded-full bg-emerald-600 text-white">
+                          レジ実売上
+                        </span>
+                      ) : periodData.summary.estimatedSalesDays ? (
+                        <span className="text-[10px] font-black px-1.5 py-0.2 rounded-full bg-amber-200 text-amber-950">
+                          推計含
+                        </span>
+                      ) : null}
+                    </div>
                     <p className="text-xl sm:text-2xl font-black text-emerald-950 tabular-nums mt-0.5">
                       ¥{periodData.summary.soldAmount.toLocaleString()}
                     </p>
-                    <span className="text-[10px] text-emerald-700 font-medium">（期間売上合計）</span>
+                    <span className="text-[10px] text-emerald-700 font-medium">
+                      {periodData.summary.salesSource === 'actual'
+                        ? '（実売上・税抜合計）'
+                        : periodData.summary.estimatedSalesDays
+                        ? `（実売上${periodData.summary.actualSalesDays || 0}日 / 推計${periodData.summary.estimatedSalesDays}日）`
+                        : '（期間売上合計）'}
+                    </span>
                   </div>
 
                   {/* 発注総額 */}
@@ -1320,6 +1394,13 @@ export default function LossAnalyticsPage() {
                     </div>
                   </div>
                 </div>
+
+                {/* 実売上未入力日の補完注意表示 */}
+                {(periodData.summary.estimatedSalesDays || 0) > 0 && (
+                  <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 font-semibold">
+                    ※レジ実売上が未入力の日（延べ {periodData.summary.estimatedSalesDays} 店舗日分）は、従来の計算売上（推計値）で集計しています。
+                  </p>
+                )}
 
                 {/* 原価未登録商品の注意表示 */}
                 {(periodData.summary.unregisteredCostCount || 0) > 0 && (
@@ -1546,9 +1627,9 @@ export default function LossAnalyticsPage() {
                   <div className="flex items-center justify-between border-b pb-2">
                     <div className="flex items-center gap-1.5 text-emerald-800">
                       <Trophy className="w-4 h-4 text-emerald-600" />
-                      <h4 className="text-sm font-extrabold">売上TOP 5 商品</h4>
+                      <h4 className="text-sm font-extrabold">推計売上TOP 5 商品</h4>
                     </div>
-                    <span className="text-[10px] text-gray-400 font-bold">期間売上順</span>
+                    <span className="text-[10px] text-gray-400 font-bold">計算売上順</span>
                   </div>
 
                   {periodData.rankings.topSales.length === 0 ? (
@@ -1778,10 +1859,10 @@ export default function LossAnalyticsPage() {
                   <div className="flex items-center gap-1.5">
                     <Layers className="w-4 h-4 text-emerald-700" />
                     <h3 className="text-sm sm:text-base font-extrabold text-gray-900">
-                      カテゴリー別 実績推移
+                      カテゴリー別 推計実績推移
                     </h3>
                   </div>
-                  <span className="text-xs text-gray-500">販売総額 ＆ ロス率</span>
+                  <span className="text-xs text-gray-500">推計販売総額（計算値） ＆ ロス率</span>
                 </div>
 
                 {periodData.categoryBreakdown.length === 0 ? (
@@ -1860,6 +1941,22 @@ export default function LossAnalyticsPage() {
                   </div>
                 )}
               </div>
+
+              {/* ⑥ 週次モード専用：商品別 オーダー数・ロス数 週間一覧表（月〜日） */}
+              {mode === 'week' && (
+                <WeeklyProductOrderWasteTable
+                  periodLabel={periodData.periodLabel}
+                  storeName={periodData.store.name}
+                  startDate={periodData.period.startDate}
+                  endDate={periodData.period.endDate}
+                  dayHeaders={periodData.segments.map(s => ({
+                    key: s.key,
+                    label: s.label,
+                    shortLabel: s.shortLabel,
+                  }))}
+                  rows={periodData.weeklyProductMatrix || []}
+                />
+              )}
             </>
           )
         )}

@@ -74,7 +74,7 @@ export default function NavigationHeader() {
             alt="Bakery Batch Engine" 
             className="h-14 sm:h-20 w-auto object-contain drop-shadow-sm rounded-lg"
           />
-          <span className={`text-xs font-bold mb-2 ${headerSubtitleClass}`}>Ver. 5.57AI</span>
+          <span className={`text-xs font-bold mb-2 ${headerSubtitleClass}`}>Ver. 5.58AI</span>
         </Link>
         
         {/* ユーザー情報＆ログアウト */}
@@ -103,7 +103,7 @@ export default function NavigationHeader() {
             )}
 
             {/* ===== 企業ロス統括管理者・エリアロス統括マネージャー・本部閲覧専用：店舗を切り替えるセレクト（スマホでも表示） ===== */}
-            {(role === 'company_loss_manager' || role === 'area_loss_manager' || role === 'hq_loss_viewer') && stores.length > 0 && pathname !== '/store-manager/analytics' && (
+            {(role === 'company_loss_manager' || role === 'area_loss_manager' || role === 'hq_loss_viewer') && stores.length > 0 && pathname !== '/store-manager/analytics' && pathname !== '/store-manager/all-stores' && (
               <div className="flex items-center bg-emerald-50 border border-emerald-200 rounded-lg px-2 sm:px-3 py-1.5">
                 <span className="text-xs font-bold text-emerald-700 mr-1 sm:mr-2">🏪 店舗:</span>
                 <select
@@ -215,9 +215,21 @@ export default function NavigationHeader() {
                 {role === 'hq_loss_viewer' ? '本部閲覧:' : 'Loss Menu:'}
               </span>
               <Link href="/store-manager/waste" className={`font-bold flex-shrink-0 ${pathname === '/store-manager/waste' ? 'text-emerald-600' : 'text-slate-500 hover:text-slate-800'}`}>
-                {role === 'hq_loss_viewer' ? '📸 ロス記録(閲覧)' : '📸 ロスパン登録'}
+                {role === 'hq_loss_viewer' ? '📸 実売上・ロス記録(閲覧)' : '📸 実売上・ロス登録'}
               </Link>
               <Link href="/store-manager/analytics" className={`font-bold flex-shrink-0 ${pathname === '/store-manager/analytics' ? 'text-emerald-600' : 'text-slate-500 hover:text-slate-800'}`}>📊 実績解析</Link>
+              {(role === 'company_loss_manager' || role === 'area_loss_manager' || role === 'hq_loss_viewer') && (
+                <Link
+                  href="/store-manager/all-stores"
+                  className={`font-bold flex-shrink-0 px-2.5 py-0.5 rounded-md border transition-colors ${
+                    pathname === '/store-manager/all-stores'
+                      ? 'bg-emerald-600 text-white border-emerald-700'
+                      : 'text-emerald-700 hover:text-emerald-900 bg-emerald-50 border-emerald-200'
+                  }`}
+                >
+                  📋 全店一覧
+                </Link>
+              )}
               <Link href="/store-manager/profile" className={`font-bold flex-shrink-0 ${pathname === '/store-manager/profile' ? 'text-emerald-600' : 'text-slate-500 hover:text-slate-800'}`}>
                 {role === 'hq_loss_viewer' ? '🏪 店舗基礎(閲覧)' : '🏪 店舗基礎データ'}
               </Link>

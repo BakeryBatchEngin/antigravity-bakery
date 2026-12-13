@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/contexts/AuthContext';
-import { ArrowLeft, Clock, MapPin, Save, Loader2, CheckCircle2, AlertCircle, Copy } from 'lucide-react';
+import { ArrowLeft, Clock, MapPin, Save, Loader2, CheckCircle2, AlertCircle, Copy, Coffee } from 'lucide-react';
 
 interface DayHours {
   open: string;
@@ -32,10 +32,12 @@ const DAYS_CONFIG: { key: keyof BusinessHours; label: string; badgeColor: string
 ];
 
 export default function StoreProfilePage() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const isReadOnly = user?.role === 'hq_loss_viewer';
 
-  const [storeInfo, setStoreInfo] = useState<{ id: number; name: string; code: string } | null>(null);
+  const [storeInfo, setStoreInfo] = useState<{ id: number; name: string; code: string; hasCafe?: boolean } | null>(null);
+  const [hasCafe, setHasCafe] = useState(false);
+  const [canEditCafeSetting, setCanEditCafeSetting] = useState(false);
   const [businessHours, setBusinessHours] = useState<BusinessHours>({
     mon: { open: '08:00', close: '20:00', closed: false },
     tue: { open: '08:00', close: '20:00', closed: false },
@@ -63,6 +65,8 @@ export default function StoreProfilePage() {
       if (!res.ok) throw new Error(data.error || 'データの取得に失敗しました');
 
       setStoreInfo(data.store);
+      setHasCafe(Boolean(data.hasCafe));
+      setCanEditCafeSetting(Boolean(data.canEditCafeSetting));
       if (data.businessHours) {
         setBusinessHours(data.businessHours);
       }
@@ -111,11 +115,13 @@ export default function StoreProfilePage() {
         body: JSON.stringify({
           businessHours,
           locationCharacteristics,
+          ...(canEditCafeSetting ? { hasCafe } : {}),
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '保存に失敗しました');
 
+      await refreshUser();
       setMessage({ type: 'success', text: '店舗基礎データを正常に保存しました！AI分析に反映されます。' });
     } catch (err: any) {
       console.error(err);
@@ -257,6 +263,49 @@ export default function StoreProfilePage() {
           <p className="text-xs text-gray-500">
             ※完売時間グラフの計算や、早め完売（機会損失）を判定するための基準時間として使用されます。
           </p>
+        </div>
+
+        {/* カフェ併設店舗設定セクション */}
+        <div className="bg-white rounded-2xl shadow-sm border p-4 sm:p-6 space-y-3">
+          <div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b">
+            <div className="flex items-center gap-2">
+              <Coffee className="w-5 h-5 text-amber-600" />
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-gray-900">カフェ併設店舗設定</h2>
+                <p className="text-xs text-gray-500">カフェ用の精算売上（税抜）をパン売上とは別に入力・集計するための設定です。</p>
+              </div>
+            </div>
+            <span
+              className={`text-xs font-extrabold px-3 py-1 rounded-full border ${
+                hasCafe
+                  ? 'bg-amber-100 text-amber-900 border-amber-300'
+                  : 'bg-slate-100 text-slate-600 border-slate-200'
+              }`}
+            >
+              {hasCafe ? '☕ カフェ併設あり（カフェ売上入力ON）' : 'パン販売のみ（カフェなし）'}
+            </span>
+          </div>
+
+          {canEditCafeSetting && !isReadOnly ? (
+            <label className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-amber-200 bg-amber-50/50 cursor-pointer hover:bg-amber-50 transition-colors">
+              <div>
+                <p className="text-sm font-bold text-gray-900">この店舗にカフェ売上入力欄を表示する</p>
+                <p className="text-xs text-gray-600 mt-0.5">
+                  ONにすると、実売上・ロス登録画面にカフェ売上（税抜）の撮影・手入力カードが表示されます。カフェ売上はロス率の計算には含まれません。
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={hasCafe}
+                onChange={e => setHasCafe(e.target.checked)}
+                className="w-5 h-5 accent-amber-600 rounded flex-shrink-0"
+              />
+            </label>
+          ) : (
+            <p className="text-xs text-gray-500 bg-slate-50 border border-slate-200 rounded-xl p-3">
+              ※ カフェ併設設定の変更は企業ロス統括管理者またはシステム管理者のみ行えます。変更が必要な場合は管理者へご依頼ください。
+            </p>
+          )}
         </div>
 
         {/* 立地条件・客層テキスト入力セクション */}

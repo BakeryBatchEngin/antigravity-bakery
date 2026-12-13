@@ -21,7 +21,7 @@ export default async function SuperAdminStoresPage() {
   // 全店舗（所属テナント名・コード付き）
   const stores = await db.all(`
     SELECT 
-      s.id, s.store_code, s.store_name, s.tenant_id, s.created_at,
+      s.id, s.store_code, s.store_name, s.tenant_id, COALESCE(s.has_cafe, false) AS has_cafe, s.created_at,
       t.tenant_name, t.tenant_code
     FROM stores s
     LEFT JOIN tenants t ON s.tenant_id = t.id

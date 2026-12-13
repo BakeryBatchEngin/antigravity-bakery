@@ -30,6 +30,8 @@ export default async function SuperAdminDashboard() {
   let orderCount  = 0;
   let logCount    = 0;
   let securityAlertCount = 0;
+  let dbUsageMb   = 0;
+  let dbUsagePct  = 0;
   let tenantList: any[] = [];
   let errorMessage = null;
 
@@ -41,6 +43,7 @@ export default async function SuperAdminDashboard() {
     const o  = await db.get('SELECT COUNT(*) as count FROM orders');
     const l  = await db.get('SELECT COUNT(*) as count FROM audit_logs');
     const sec = await db.get(`SELECT COUNT(*) as count FROM security_logs WHERE severity IN ('CRITICAL', 'WARNING') AND created_at >= NOW() - INTERVAL '24 hours'`);
+    const sz = await db.get(`SELECT pg_database_size(current_database())::bigint AS db_bytes`);
 
     storeCount  = s?.count  ?? 0;
     tenantCount = tc?.count ?? 0;
@@ -48,6 +51,9 @@ export default async function SuperAdminDashboard() {
     orderCount  = o?.count  ?? 0;
     logCount    = l?.count  ?? 0;
     securityAlertCount = Number(sec?.count ?? 0);
+    const dbBytes = Number(sz?.db_bytes ?? 0);
+    dbUsageMb = Number((dbBytes / (1024 * 1024)).toFixed(1));
+    dbUsagePct = Number(((dbBytes / (8 * 1024 * 1024 * 1024)) * 100).toFixed(2));
 
     // 会社ごとの店舗数・ユーザー数を集計
     tenantList = await db.all(`
@@ -92,7 +98,7 @@ export default async function SuperAdminDashboard() {
       )}
 
       {/* サマリーカード */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
         <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
           <h3 className="text-slate-500 text-sm font-medium">契約会社数</h3>
           <p className="text-4xl font-black text-indigo-600 mt-2">{tenantCount}</p>
@@ -127,6 +133,25 @@ export default async function SuperAdminDashboard() {
             {securityAlertCount}
           </p>
           <p className="text-xs text-slate-400 mt-1">不正・連続失敗検知</p>
+        </a>
+        <a
+          href="/super-admin/security-logs#db-usage"
+          className={`p-6 rounded-2xl shadow-sm border transition-all hover:scale-[1.02] block ${
+            dbUsagePct >= 85
+              ? 'bg-red-50 border-red-200'
+              : dbUsagePct >= 70
+              ? 'bg-amber-50 border-amber-200'
+              : 'bg-white border-slate-100'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <h3 className="text-slate-500 text-sm font-medium">DB使用容量</h3>
+            <span className="text-xl">💾</span>
+          </div>
+          <p className="text-3xl font-black text-indigo-600 mt-2 tabular-nums">
+            {dbUsageMb} <span className="text-sm font-bold text-slate-500">MB</span>
+          </p>
+          <p className="text-xs text-slate-400 mt-1">8GB目安の {dbUsagePct}%</p>
         </a>
       </div>
 

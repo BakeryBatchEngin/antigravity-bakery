@@ -48,7 +48,7 @@ export function buildDateContext(now: Date = new Date()) {
 // $1 = 担当店舗ID配列(int[])、$2 = テナントID
 const SCOPED_CTES = `
 v_stores AS (
-  SELECT id AS store_id, store_code, store_name
+  SELECT id AS store_id, store_code, store_name, COALESCE(has_cafe, false) AS has_cafe
   FROM public.stores
   WHERE id = ANY($1::int[])
 ),
@@ -72,6 +72,24 @@ v_waste_days AS (
   SELECT DISTINCT store_id, target_date
   FROM public.waste_records
   WHERE store_id = ANY($1::int[])
+),
+v_daily_sales AS (
+  SELECT
+    store_id,
+    target_date,
+    MAX(CASE WHEN sales_type = 'bakery' THEN net_sales END) AS actual_bakery_sales,
+    MAX(CASE WHEN sales_type = 'bakery' THEN tax_amount END) AS bakery_tax_amount,
+    MAX(CASE WHEN sales_type = 'bakery' THEN gross_sales END) AS bakery_gross_sales,
+    MAX(CASE WHEN sales_type = 'bakery' THEN cash_sales END) AS bakery_cash_sales,
+    BOOL_OR(sales_type = 'bakery') AS has_actual_bakery_sales,
+    COALESCE(MAX(CASE WHEN sales_type = 'cafe' THEN net_sales END), 0) AS cafe_sales,
+    MAX(CASE WHEN sales_type = 'cafe' THEN tax_amount END) AS cafe_tax_amount,
+    MAX(CASE WHEN sales_type = 'cafe' THEN gross_sales END) AS cafe_gross_sales,
+    MAX(CASE WHEN sales_type = 'cafe' THEN cash_sales END) AS cafe_cash_sales,
+    BOOL_OR(sales_type = 'cafe') AS has_actual_cafe_sales
+  FROM public.daily_sales_records
+  WHERE store_id = ANY($1::int[])
+  GROUP BY store_id, target_date
 ),
 v_keys AS (
   SELECT store_id, order_date AS target_date, product_code
@@ -127,6 +145,50 @@ v_daily AS (
     (b.waste_qty * b.cost_price) AS waste_cost,
     (b.sample_qty * b.cost_price) AS sample_cost
   FROM v_daily_base b
+),
+v_store_day_keys AS (
+  SELECT DISTINCT store_id, target_date FROM v_daily
+  UNION
+  SELECT store_id, target_date FROM v_daily_sales
+),
+v_store_item_agg AS (
+  SELECT
+    store_id,
+    target_date,
+    COALESCE(SUM(order_amount), 0) AS order_amount,
+    COALESCE(SUM(delivered_amount), 0) AS delivered_amount,
+    COALESCE(SUM(sold_amount), 0) AS estimated_bakery_sales,
+    COALESCE(SUM(waste_amount), 0) AS waste_amount,
+    COALESCE(SUM(waste_cost), 0) AS waste_cost,
+    COALESCE(SUM(sample_amount), 0) AS sample_amount,
+    COALESCE(SUM(sample_cost), 0) AS sample_cost,
+    BOOL_OR(waste_recorded) AS waste_recorded
+  FROM v_daily
+  GROUP BY store_id, target_date
+),
+v_daily_store_summary AS (
+  SELECT
+    k.store_id,
+    s.store_name,
+    s.store_code,
+    s.has_cafe,
+    k.target_date,
+    COALESCE(ds.actual_bakery_sales, ia.estimated_bakery_sales, 0) AS bakery_sales,
+    COALESCE(ia.estimated_bakery_sales, 0) AS estimated_bakery_sales,
+    COALESCE(ds.has_actual_bakery_sales, false) AS is_actual_sales,
+    COALESCE(ds.cafe_sales, 0) AS cafe_sales,
+    (COALESCE(ds.actual_bakery_sales, ia.estimated_bakery_sales, 0) + COALESCE(ds.cafe_sales, 0)) AS total_sales,
+    COALESCE(ia.order_amount, 0) AS order_amount,
+    COALESCE(ia.delivered_amount, 0) AS delivered_amount,
+    COALESCE(ia.waste_amount, 0) AS waste_amount,
+    COALESCE(ia.waste_cost, 0) AS waste_cost,
+    COALESCE(ia.sample_amount, 0) AS sample_amount,
+    COALESCE(ia.sample_cost, 0) AS sample_cost,
+    COALESCE(ia.waste_recorded, false) AS waste_recorded
+  FROM v_store_day_keys k
+  JOIN v_stores s ON s.store_id = k.store_id
+  LEFT JOIN v_daily_sales ds ON ds.store_id = k.store_id AND ds.target_date = k.target_date
+  LEFT JOIN v_store_item_agg ia ON ia.store_id = k.store_id AND ia.target_date = k.target_date
 )
 `;
 
@@ -135,13 +197,35 @@ export const SCHEMA_DESCRIPTION = `
 【使えるテーブル（すべて担当店舗のデータだけが入っています。これ以外のテーブルは存在しません）】
 
 1) v_stores … 担当店舗の一覧
-   store_id, store_code, store_name
+   store_id, store_code, store_name, has_cafe(カフェ併設店舗なら true)
 
 2) v_products … 販売商品マスタ
    product_code, product_name, retail_price(売価・円), cost_price(商品原価・円、小数2桁まで対応。0は原価未登録),
    category(大カテゴリー), sub_category(中カテゴリー・生地の種類)
 
-3) v_daily … 店舗×日付×商品ごとの日次実績（メインの分析用テーブル）
+3) v_daily_store_summary … ★店舗×日付ごとの確定売上・ロスサマリー（店舗別・期間別・ロス率分析のメインテーブル）
+   store_id, store_name, store_code, has_cafe,
+   target_date (TEXT 'YYYY-MM-DD'),
+   bakery_sales(パン売上・税抜。レジ実売上を最優先し、実売上未入力日は計算上の売上へ自動フォールバック),
+   estimated_bakery_sales(商品別の計算上売上合計),
+   is_actual_sales(レジ実売上が登録済みの日は true、計算売上で補完した日は false),
+   cafe_sales(カフェ売上・税抜。カフェ併設店舗のみ値あり。ロス率の計算には絶対に含めない),
+   total_sales(パン＋カフェ合計売上・税抜 = bakery_sales + cafe_sales),
+   order_amount(発注総額), delivered_amount(納品総額),
+   waste_amount(ロス金額・売価), waste_cost(ロス原価),
+   sample_amount(試食金額・売価), sample_cost(試食原価),
+   waste_recorded(ロス入力済みなら true)
+   ※ ★重要ルール：店舗別・日別・全店の「売上」「ロス率」「対売上ロス原価率」「試食率」を算出する際は、必ず v_daily_store_summary を使ってください。
+   ※ 「ロス率(%)」= SUM(waste_amount) * 100.0 / NULLIF(SUM(bakery_sales), 0)
+   ※ 「対売上ロス原価率(%)」= SUM(waste_cost) * 100.0 / NULLIF(SUM(bakery_sales), 0)
+   ※ 「試食率(%)」= SUM(sample_amount) * 100.0 / NULLIF(SUM(bakery_sales), 0)
+   ※ ロス率・ロス原価率・試食率の分母には、絶対に cafe_sales や total_sales を使わず、必ず bakery_sales（パン売上）のみを使用してください。
+
+4) v_daily_sales … 店舗×日付ごとのレジ実売上登録データ（実売上入力有無・税込・消費税・現金売上高・カフェ内訳を確認するときに使用）
+   store_id, target_date, actual_bakery_sales, bakery_tax_amount, bakery_gross_sales, bakery_cash_sales, has_actual_bakery_sales,
+   cafe_sales, cafe_tax_amount, cafe_gross_sales, cafe_cash_sales, has_actual_cafe_sales
+
+5) v_daily … 店舗×日付×商品ごとの商品別明細（※商品別ランキングやカテゴリー別・生地別の分析時のみ使用）
    store_id, store_name, store_code,
    target_date (TEXT 'YYYY-MM-DD'。日付計算が必要なら target_date::date),
    product_code, product_name, category(大カテゴリー), sub_category(中カテゴリー・生地の種類),
@@ -152,20 +236,19 @@ export const SCHEMA_DESCRIPTION = `
    is_order_mismatched(オーダー表とロス登録側の発注数に差異・入力齟齬がある場合 true),
    delivery_diff(納品差異。0.25個単位の小数を含む), delivered_qty(納品数=オーダー+差異),
    waste_qty(ロス数。0.25個単位の小数を含む), sample_qty(試食数。0.25個単位の小数を含む), sold_qty(販売数。0.25個単位の小数を含む),
-   order_amount(オーダー金額・売価・明細ごとに円単位四捨五入済み), delivered_amount(納品金額・売価・明細ごとに円単位四捨五入済み), sold_amount(販売金額・売価・明細ごとに円単位四捨五入済み),
-   waste_amount(ロス金額・売価・明細ごとに円単位四捨五入済み), sample_amount(試食金額・売価・明細ごとに円単位四捨五入済み),
-   sold_cost(販売原価), waste_cost(ロス原価 = waste_qty * cost_price), sample_cost(試食原価 = sample_qty * cost_price),
+   order_amount(オーダー金額・売価), delivered_amount(納品金額・売価), sold_amount(推計販売金額・売価 ※オーダー数・ロス数からの計算値),
+   waste_amount(ロス金額・売価), sample_amount(試食金額・売価),
+   sold_cost(推計販売原価), waste_cost(ロス原価 = waste_qty * cost_price), sample_cost(試食原価 = sample_qty * cost_price),
    sold_out_time(完売時刻 'HH:MM' または NULL), store_comment(店長コメント),
    waste_recorded(その店舗のその日にロス入力が行われていれば true)
-   ※ ロス入力前の日（waste_recorded=false）は sold_qty / sold_amount / sold_cost が 0 になります。
-   ※ 「売上」= sold_amount、「ロス率（売価ベース）」= waste_amount / sold_amount、「対売上ロス原価率」= waste_cost / sold_amount（sold_amountの合計が0のときはNULL）。
+   ※ 商品別・カテゴリー別の販売金額はレジ日計レシートに内訳がないため sold_amount（計算上の推計販売額）になります。商品別・カテゴリー別の売上を回答する際は「計算上の推計販売額」である旨を一言添えてください。
    ※ 数量（order_qty, delivery_diff, delivered_qty, waste_qty, sample_qty, sold_qty）は 0.25 単位の小数を取り得ます。SQL内で ::int や CAST(... AS INTEGER) へ変換・切り捨てしないでください。
-   ※ 原価の合計金額（ロス原価・試食原価・販売原価）は、SUM(waste_cost) を最後に ROUND(SUM(waste_cost)) で円単位（整数）に四捨五入して返してください。
+   ※ 原価の合計金額（ロス原価・試食原価）は、SUM(waste_cost) を最後に ROUND(SUM(waste_cost)) で円単位（整数）に四捨五入して返してください。
 
-4) v_order_days … オーダーが登録済みの (store_id, target_date) の一覧
-5) v_waste_days … ロスが入力済みの (store_id, target_date) の一覧
+6) v_order_days … オーダーが登録済みの (store_id, target_date) の一覧
+7) v_waste_days … ロスが入力済みの (store_id, target_date) の一覧
    ※ 「入力状況（未入力の店舗・日）」を調べるときは、v_stores と generate_series で作った日付を
-     CROSS JOIN し、v_order_days / v_waste_days と LEFT JOIN して NULL を探してください。
+     CROSS JOIN し、v_order_days / v_waste_days / v_daily_sales と LEFT JOIN して確認してください。
 `;
 
 // ===== SQL 安全検証 =====
@@ -281,12 +364,15 @@ ${SCHEMA_DESCRIPTION}
 - 並び替え（ORDER BY）と件数制限（LIMIT）を適切に付ける。ランキングは指定件数（例: 20個）を LIMIT に反映。
 - ロス率や構成比は百分率の数値（例: 3.25）にして ROUND(...,2) で丸め、列名は「ロス率(%)」のようにしない（ダブルクォート不可のため）。別名は ロス率パーセント のように記号を使わない名前にする。
 - 0除算は NULLIF(分母,0) で避ける。
-- 売上の集計は SUM(sold_amount)、売価ベースのロスは SUM(waste_amount)、原価ベースのロス（ロス原価）は ROUND(SUM(waste_cost))、試食原価は ROUND(SUM(sample_cost))、数量は SUM(sold_qty) / SUM(waste_qty) を使う。
+- 売上の集計について：
+  - 店舗別・日別・全店の売上やロス率を出すときは、必ず v_daily_store_summary を使い、SUM(bakery_sales)（パン売上）、SUM(cafe_sales)（カフェ売上）、SUM(total_sales)（合計売上）、SUM(waste_amount)、ROUND(SUM(waste_cost))、ROUND(SUM(sample_cost)) を使うこと。
+  - ロス率（ROUND(SUM(waste_amount) * 100.0 / NULLIF(SUM(bakery_sales), 0), 2)）、対売上ロス原価率（ROUND(SUM(waste_cost) * 100.0 / NULLIF(SUM(bakery_sales), 0), 2)）、試食率（ROUND(SUM(sample_amount) * 100.0 / NULLIF(SUM(bakery_sales), 0), 2)）の分母は、必ず bakery_sales のみにし、cafe_sales を含めないこと。
+  - 商品別やカテゴリー別・生地別のランキング・集計をするときのみ v_daily を使い、SUM(sold_amount)（推計販売金額）、SUM(waste_amount)、ROUND(SUM(waste_cost))、数量は SUM(sold_qty) / SUM(waste_qty) を使うこと。
 - 数量（order_qty, delivery_diff, delivered_qty, waste_qty, sample_qty, sold_qty）は 0.25 単位の小数を含むため、::int や CAST(... AS INTEGER) や TRUNC で整数へ切り捨てず、小数第2位までの実数（そのまま SUM、または必要時 ROUND(SUM(...), 2)）で返す。金額も整数キャストせず ROUND(SUM(...)) を使う。
-- 対売上ロス原価率は ROUND(SUM(waste_cost) * 100.0 / NULLIF(SUM(sold_amount), 0), 2) で求める。
-- 大カテゴリー別は category、生地別（中カテゴリー別）は sub_category で GROUP BY する。
+- 大カテゴリー別は v_daily の category、生地別（中カテゴリー別）は sub_category で GROUP BY する。
 - 原価未登録の商品は cost_price <= 0 で判定できる。ロス原価の集計時に原価未登録（0円）の商品が含まれる可能性がある場合は、その旨を回答文に簡潔に補足する。
 - 店舗別の集計は store_name でGROUP BYし、結果に店舗名を含める。
+- 実売上未入力の日が含まれる場合は v_daily_store_summary の is_actual_sales を確認し、計算売上で補完した日が含まれるときは一言補足すると親切です。
 
 【回答のルール】
 - SQL結果の数値を正確に使い、推測で数値を作らない。結果が0件ならその旨を伝える。

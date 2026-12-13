@@ -1,6 +1,44 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
+
+type DbUsageData = {
+  checkedAt: string;
+  totalDbBytes: number;
+  limitBytes: number;
+  usagePercent: number;
+  receiptSummary: {
+    count: number;
+    rawImageBytes: number;
+    tableTotalBytes: number;
+    avgKb: number;
+    last30DaysCount: number;
+    last30DaysBytes: number;
+  };
+  tableSizes: {
+    tableName: string;
+    totalBytes: number;
+    tableBytes: number;
+    rowEstimate: number;
+  }[];
+  storeReceipts: {
+    storeId: number;
+    storeName: string;
+    storeCode: string;
+    tenantName: string;
+    receiptCount: number;
+    totalBytes: number;
+    latestDate: string | null;
+  }[];
+};
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
 
 export type SecurityLog = {
   id: number;
@@ -56,6 +94,31 @@ export default function SecurityLogsClient({
   const [selectedEventType, setSelectedEventType] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedLog, setSelectedLog] = useState<SecurityLog | null>(null);
+
+  // DB容量監査ステート
+  const [dbUsage, setDbUsage] = useState<DbUsageData | null>(null);
+  const [dbUsageLoading, setDbUsageLoading] = useState(true);
+  const [dbUsageError, setDbUsageError] = useState<string | null>(null);
+  const [showDbDetail, setShowDbDetail] = useState(false);
+
+  const fetchDbUsage = useCallback(async () => {
+    setDbUsageLoading(true);
+    setDbUsageError(null);
+    try {
+      const res = await fetch('/api/super-admin/db-usage');
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || '容量情報の取得に失敗しました');
+      setDbUsage(json);
+    } catch (err: any) {
+      setDbUsageError(err.message || '容量情報の取得に失敗しました');
+    } finally {
+      setDbUsageLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchDbUsage();
+  }, [fetchDbUsage]);
 
   // フィルタリング
   const filteredLogs = useMemo(() => {
@@ -140,6 +203,190 @@ export default function SecurityLogsClient({
           </div>
           <span className="text-3xl">🔑</span>
         </div>
+      </div>
+
+      {/* データベース容量・ストレージ監査パネル */}
+      <div id="db-usage" className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-4">
+        <div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-slate-100">
+          <div>
+            <h3 className="text-lg font-extrabold text-slate-800 flex items-center gap-2">
+              <span>💾</span> データベース容量・レシート画像ストレージ監査
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Supabase PostgreSQL 全体の使用量と、永続保存されるレシート画像の増加ペースを監視します（Proプラン標準上限目安: 8 GB）。
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowDbDetail(v => !v)}
+              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition"
+            >
+              {showDbDetail ? '▾ 内訳を閉じる' : '▸ テーブル別・店舗別内訳'}
+            </button>
+            <button
+              type="button"
+              onClick={fetchDbUsage}
+              disabled={dbUsageLoading}
+              className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold transition"
+            >
+              {dbUsageLoading ? '計測中...' : '🔄 最新容量を再計測'}
+            </button>
+          </div>
+        </div>
+
+        {dbUsageError ? (
+          <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
+            {dbUsageError}
+          </div>
+        ) : dbUsage ? (
+          <div className="space-y-4">
+            {/* 容量プログレスバー */}
+            <div className="space-y-1.5">
+              <div className="flex items-baseline justify-between text-sm">
+                <span className="font-bold text-slate-700">
+                  現在のDB総容量:{' '}
+                  <strong className="text-xl font-black text-indigo-700">
+                    {formatBytes(dbUsage.totalDbBytes)}
+                  </strong>{' '}
+                  <span className="text-xs text-slate-400">/ {formatBytes(dbUsage.limitBytes)} (Pro基準)</span>
+                </span>
+                <span
+                  className={`text-sm font-black px-2.5 py-0.5 rounded-full ${
+                    dbUsage.usagePercent >= 85
+                      ? 'bg-red-100 text-red-700'
+                      : dbUsage.usagePercent >= 70
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-emerald-100 text-emerald-800'
+                  }`}
+                >
+                  使用率 {dbUsage.usagePercent.toFixed(2)}%
+                </span>
+              </div>
+              <div className="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden border border-slate-200">
+                <div
+                  className={`h-full transition-all duration-500 ${
+                    dbUsage.usagePercent >= 85
+                      ? 'bg-red-500'
+                      : dbUsage.usagePercent >= 70
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                  }`}
+                  style={{ width: `${Math.max(1.5, Math.min(100, dbUsage.usagePercent))}%` }}
+                />
+              </div>
+            </div>
+
+            {/* レシート画像ストレージ概要 */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                <span className="text-slate-500 font-bold block">保存済みレシート総数</span>
+                <span className="text-lg font-black text-slate-800 mt-0.5 block">
+                  {dbUsage.receiptSummary.count.toLocaleString()} 枚
+                </span>
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                <span className="text-slate-500 font-bold block">レシート画像テーブル容量</span>
+                <span className="text-lg font-black text-indigo-700 mt-0.5 block">
+                  {formatBytes(dbUsage.receiptSummary.tableTotalBytes)}
+                </span>
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                <span className="text-slate-500 font-bold block">1枚あたり平均サイズ</span>
+                <span className="text-lg font-black text-slate-800 mt-0.5 block">
+                  約 {dbUsage.receiptSummary.avgKb} KB
+                </span>
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                <span className="text-slate-500 font-bold block">直近30日の増加ペース</span>
+                <span className="text-lg font-black text-emerald-700 mt-0.5 block">
+                  +{formatBytes(dbUsage.receiptSummary.last30DaysBytes)} / 月
+                  <span className="text-[11px] font-normal text-slate-500 ml-1">
+                    ({dbUsage.receiptSummary.last30DaysCount}枚)
+                  </span>
+                </span>
+              </div>
+            </div>
+
+            {/* 展開時: テーブル別TOP15 ＆ 店舗別レシート容量 */}
+            {showDbDetail && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="px-3 py-2 bg-slate-50 border-b text-xs font-bold text-slate-700">
+                    テーブル別 物理サイズ TOP15
+                  </div>
+                  <div className="max-h-64 overflow-y-auto">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-50/70 text-slate-500 border-b">
+                        <tr>
+                          <th className="py-1.5 px-3">テーブル名</th>
+                          <th className="py-1.5 px-3 text-right">推定行数</th>
+                          <th className="py-1.5 px-3 text-right">物理総容量</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {dbUsage.tableSizes.map(t => (
+                          <tr key={t.tableName} className="hover:bg-slate-50">
+                            <td className="py-1.5 px-3 font-mono font-semibold text-slate-800">{t.tableName}</td>
+                            <td className="py-1.5 px-3 text-right tabular-nums text-slate-500">
+                              {t.rowEstimate.toLocaleString()}
+                            </td>
+                            <td className="py-1.5 px-3 text-right tabular-nums font-bold text-slate-800">
+                              {formatBytes(t.totalBytes)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="px-3 py-2 bg-slate-50 border-b text-xs font-bold text-slate-700">
+                    店舗別 レシート画像保存状況（上位30件）
+                  </div>
+                  <div className="max-h-64 overflow-y-auto">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-50/70 text-slate-500 border-b">
+                        <tr>
+                          <th className="py-1.5 px-3">店舗</th>
+                          <th className="py-1.5 px-3 text-right">枚数</th>
+                          <th className="py-1.5 px-3 text-right">合計サイズ</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {dbUsage.storeReceipts.length === 0 ? (
+                          <tr>
+                            <td colSpan={3} className="py-6 text-center text-slate-400">
+                              まだレシート画像は保存されていません
+                            </td>
+                          </tr>
+                        ) : (
+                          dbUsage.storeReceipts.map(s => (
+                            <tr key={s.storeId} className="hover:bg-slate-50">
+                              <td className="py-1.5 px-3 font-semibold text-slate-800">
+                                {s.storeName}
+                                <span className="block text-[10px] text-slate-400">{s.tenantName}</span>
+                              </td>
+                              <td className="py-1.5 px-3 text-right tabular-nums text-slate-600">
+                                {s.receiptCount.toLocaleString()}枚
+                              </td>
+                              <td className="py-1.5 px-3 text-right tabular-nums font-bold text-indigo-700">
+                                {formatBytes(s.totalBytes)}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="text-xs text-slate-400 py-4">容量情報を読み込み中...</div>
+        )}
       </div>
 
       {/* 初心者向けガイダンスバナー */}

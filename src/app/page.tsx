@@ -384,18 +384,30 @@ export default function Home() {
               </Link>
             )}
 
+            {/* 全店売上・ロス・ロス率一覧（企業・エリア・本部閲覧向け直通カード） */}
+            {(role === 'company_loss_manager' || role === 'area_loss_manager' || role === 'hq_loss_viewer') && (
+              <Link 
+                href="/store-manager/all-stores" 
+                className="flex flex-col items-center justify-center p-10 bg-white dark:bg-slate-800 rounded-2xl shadow-lg border-2 border-emerald-200 hover:border-emerald-500 transition-all group"
+              >
+                <span className="text-5xl mb-4 group-hover:scale-110 transition-transform drop-shadow-sm">📋</span>
+                <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-100">全店売上・ロス一覧</h3>
+                <p className="text-slate-500 dark:text-slate-400 mt-2 text-center text-lg">パン・カフェ売上とロス率を店舗横断で比較・Excel出力</p>
+              </Link>
+            )}
+
             <Link 
               href="/store-manager/waste" 
               className="flex flex-col items-center justify-center p-10 bg-white dark:bg-slate-800 rounded-2xl shadow-lg border-2 border-transparent hover:border-blue-500 transition-all group"
             >
               <span className="text-5xl mb-4 group-hover:scale-110 transition-transform drop-shadow-sm">📸</span>
               <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-100">
-                {role === 'hq_loss_viewer' ? 'ロスパン登録（閲覧）' : 'ロスパン登録 (AI)'}
+                {role === 'hq_loss_viewer' ? '実売上・ロス記録（閲覧）' : '実売上・ロス登録 (AI)'}
               </h3>
               <p className="text-slate-500 dark:text-slate-400 mt-2 text-center text-lg">
                 {role === 'hq_loss_viewer'
-                  ? '各店舗のロス数・完売時間記録を確認（閲覧専用）'
-                  : 'カメラで棚を撮影してロスをカウント'}
+                  ? '各店舗の実売上・レシート画像・ロス・完売時間を確認（閲覧専用）'
+                  : '精算レシート撮影で実売上を記録・ロス数と完売時間を登録'}
               </p>
             </Link>
             

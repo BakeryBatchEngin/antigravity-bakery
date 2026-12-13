@@ -6,6 +6,7 @@ type Store = {
   id: number;
   store_code: string;
   store_name: string;
+  has_cafe?: boolean;
   created_at: string;
 };
 
@@ -22,6 +23,7 @@ export default function StoresAdminPage() {
   const [formData, setFormData] = useState({
     store_code: '',
     store_name: '',
+    has_cafe: false,
   });
 
   useEffect(() => {
@@ -49,12 +51,14 @@ export default function StoresAdminPage() {
       setFormData({
         store_code: store.store_code,
         store_name: store.store_name,
+        has_cafe: Boolean(store.has_cafe),
       });
     } else {
       setEditingStore(null);
       setFormData({
         store_code: '',
         store_name: '',
+        has_cafe: false,
       });
     }
     setError('');
@@ -149,7 +153,14 @@ export default function StoresAdminPage() {
                         </span>
                       </td>
                       <td className="p-4">
-                        <div className="font-bold text-white text-lg">{store.store_name}</div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-white text-lg">{store.store_name}</span>
+                          {store.has_cafe && (
+                            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                              ☕ カフェ併設
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="p-4 text-right">
                         <button 
@@ -225,6 +236,19 @@ export default function StoresAdminPage() {
                   onChange={e => setFormData({...formData, store_name: e.target.value})}
                 />
               </div>
+
+              <label className="flex items-center justify-between gap-3 p-4 bg-slate-900 border border-slate-700 rounded-xl cursor-pointer">
+                <div>
+                  <span className="block text-sm font-bold text-white">☕ カフェ併設店舗</span>
+                  <span className="block text-xs text-slate-400 mt-0.5">カフェ売上（税抜）の別枠入力を有効にします</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={formData.has_cafe}
+                  onChange={e => setFormData({ ...formData, has_cafe: e.target.checked })}
+                  className="w-5 h-5 accent-amber-500 rounded"
+                />
+              </label>
 
               <div className="pt-6 border-t border-slate-700 flex justify-end gap-4">
                 <button 

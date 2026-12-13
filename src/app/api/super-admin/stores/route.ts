@@ -25,7 +25,7 @@ export async function GET() {
     // 全店舗の取得（所属テナント名付き）
     const stores = await db.all(`
       SELECT 
-        s.id, s.store_code, s.store_name, s.tenant_id, s.created_at,
+        s.id, s.store_code, s.store_name, s.tenant_id, COALESCE(s.has_cafe, false) AS has_cafe, s.created_at,
         t.tenant_name, t.tenant_code
       FROM stores s
       LEFT JOIN tenants t ON s.tenant_id = t.id
@@ -53,7 +53,7 @@ export async function POST(request: Request) {
 
   try {
     const data = await request.json();
-    const { store_code, store_name, tenant_id } = data;
+    const { store_code, store_name, tenant_id, has_cafe } = data;
 
     if (!store_code || !store_name || !tenant_id) {
       return NextResponse.json({ error: '店舗コード・店舗名・所属会社は必須です' }, { status: 400 });
@@ -74,8 +74,8 @@ export async function POST(request: Request) {
     }
 
     await db.run(
-      `INSERT INTO stores (store_code, store_name, tenant_id) VALUES (?, ?, ?)`,
-      [store_code.trim().toUpperCase(), store_name.trim(), Number(tenant_id)]
+      `INSERT INTO stores (store_code, store_name, tenant_id, has_cafe) VALUES (?, ?, ?, ?)`,
+      [store_code.trim().toUpperCase(), store_name.trim(), Number(tenant_id), Boolean(has_cafe)]
     );
 
     return NextResponse.json({ success: true });
@@ -92,7 +92,7 @@ export async function PUT(request: Request) {
 
   try {
     const data = await request.json();
-    const { id, store_code, store_name, tenant_id } = data;
+    const { id, store_code, store_name, tenant_id, has_cafe } = data;
 
     if (!id || !store_code || !store_name || !tenant_id) {
       return NextResponse.json({ error: 'ID・店舗コード・店舗名・所属会社は必須です' }, { status: 400 });
@@ -113,8 +113,8 @@ export async function PUT(request: Request) {
     }
 
     await db.run(
-      `UPDATE stores SET store_code = ?, store_name = ?, tenant_id = ? WHERE id = ?`,
-      [store_code.trim().toUpperCase(), store_name.trim(), Number(tenant_id), id]
+      `UPDATE stores SET store_code = ?, store_name = ?, tenant_id = ?, has_cafe = ? WHERE id = ?`,
+      [store_code.trim().toUpperCase(), store_name.trim(), Number(tenant_id), Boolean(has_cafe), id]
     );
 
     return NextResponse.json({ success: true });

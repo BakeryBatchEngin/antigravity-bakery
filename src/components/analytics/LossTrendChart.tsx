@@ -9,6 +9,9 @@ export interface TrendSegment {
   hasRecordedData?: boolean;
   metrics: {
     soldAmount: number;
+    estimatedSoldAmount?: number;
+    actualSalesDays?: number;
+    estimatedSalesDays?: number;
     orderAmount: number;
     deliveryAmount: number;
     wasteAmount: number;
@@ -301,7 +304,14 @@ export default function LossTrendChart({ segments, height = 320 }: LossTrendChar
             </div>
             <div className="flex items-center gap-3 font-mono">
               <div>
-                <span className="text-[10px] text-gray-400 block">販売総額</span>
+                <span className="text-[10px] text-gray-400 block">
+                  販売総額
+                  {segments[hoveredIdx].metrics.estimatedSalesDays ? (
+                    <span className="text-amber-300 ml-1">
+                      ({segments[hoveredIdx].metrics.actualSalesDays ? '一部推計' : '推計'})
+                    </span>
+                  ) : null}
+                </span>
                 <span className="text-emerald-400 font-bold">
                   {segments[hoveredIdx].hasRecordedData === false && segments[hoveredIdx].metrics.orderAmount > 0
                     ? '¥0 (未入力)'

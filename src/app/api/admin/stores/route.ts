@@ -26,7 +26,7 @@ export async function GET() {
     if (user.role === 'super_admin') {
       // super_admin は全店舗を見られる
       stores = await db.all(`
-        SELECT s.id, s.store_code, s.store_name, s.tenant_id, s.created_at,
+        SELECT s.id, s.store_code, s.store_name, s.tenant_id, COALESCE(s.has_cafe, false) AS has_cafe, s.created_at,
                t.tenant_name
         FROM stores s
         LEFT JOIN tenants t ON s.tenant_id = t.id
@@ -35,7 +35,7 @@ export async function GET() {
     } else {
       // それ以外は自分のテナントの店舗のみ
       stores = await db.all(`
-        SELECT s.id, s.store_code, s.store_name, s.tenant_id, s.created_at,
+        SELECT s.id, s.store_code, s.store_name, s.tenant_id, COALESCE(s.has_cafe, false) AS has_cafe, s.created_at,
                t.tenant_name
         FROM stores s
         LEFT JOIN tenants t ON s.tenant_id = t.id
@@ -63,7 +63,7 @@ export async function POST(request: Request) {
     }
 
     const data = await request.json();
-    const { store_code, store_name } = data;
+    const { store_code, store_name, has_cafe } = data;
 
     if (!store_code || !store_name) {
       return NextResponse.json({ error: '店舗コードと店舗名が必要です' }, { status: 400 });
@@ -71,6 +71,7 @@ export async function POST(request: Request) {
 
     const db = await getDb(user);
     const normalizedCode = store_code.trim().toUpperCase();
+    const hasCafeBool = Boolean(has_cafe);
 
     // 店舗コードの重複チェック
     const existingStore = await db.get(`SELECT id FROM stores WHERE store_code = ?`, [normalizedCode]);
@@ -86,8 +87,8 @@ export async function POST(request: Request) {
     }
 
     await db.run(
-      `INSERT INTO stores (store_code, store_name, tenant_id) VALUES (?, ?, ?)`,
-      [normalizedCode, store_name.trim(), tenantId]
+      `INSERT INTO stores (store_code, store_name, tenant_id, has_cafe) VALUES (?, ?, ?, ?)`,
+      [normalizedCode, store_name.trim(), tenantId, hasCafeBool]
     );
 
     return NextResponse.json({ success: true });
@@ -108,7 +109,7 @@ export async function PUT(request: Request) {
     }
 
     const data = await request.json();
-    const { id, store_code, store_name } = data;
+    const { id, store_code, store_name, has_cafe } = data;
 
     if (!id || !store_code || !store_name) {
       return NextResponse.json({ error: '必須項目が不足しています' }, { status: 400 });
@@ -116,6 +117,7 @@ export async function PUT(request: Request) {
 
     const db = await getDb(user);
     const normalizedCode = store_code.trim().toUpperCase();
+    const hasCafeBool = Boolean(has_cafe);
 
     // 自分のテナントの店舗かチェック（super_adminは全店舗OK）
     if (user.role !== 'super_admin') {
@@ -131,8 +133,8 @@ export async function PUT(request: Request) {
     }
 
     await db.run(
-      `UPDATE stores SET store_code = ?, store_name = ? WHERE id = ?`,
-      [normalizedCode, store_name.trim(), id]
+      `UPDATE stores SET store_code = ?, store_name = ?, has_cafe = ? WHERE id = ?`,
+      [normalizedCode, store_name.trim(), hasCafeBool, id]
     );
 
     return NextResponse.json({ success: true });

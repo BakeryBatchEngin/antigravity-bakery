@@ -7,6 +7,7 @@ type Store = {
   store_code: string;
   store_name: string;
   tenant_id: number;
+  has_cafe?: boolean;
   tenant_name: string | null;
   tenant_code: string | null;
   created_at: string;
@@ -22,6 +23,7 @@ const emptyStore = (): any => ({
   store_code: '',
   store_name: '',
   tenant_id: '',
+  has_cafe: false,
 });
 
 export default function StoresClient({
@@ -146,6 +148,7 @@ export default function StoresClient({
         store_code: s.store_code,
         store_name: s.store_name,
         tenant_id: String(s.tenant_id),
+        has_cafe: Boolean(s.has_cafe),
       },
     });
     setError('');
@@ -323,7 +326,16 @@ export default function StoresClient({
                       )}
                     </td>
                     <td className="p-4 font-mono font-bold text-amber-600">{s.store_code}</td>
-                    <td className="p-4 font-bold text-slate-800 text-base">{s.store_name}</td>
+                    <td className="p-4">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-slate-800 text-base">{s.store_name}</span>
+                        {s.has_cafe && (
+                          <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+                            ☕ カフェ併設
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="p-4 text-slate-500 text-xs">
                       {s.created_at ? new Date(s.created_at).toLocaleDateString('ja-JP') : '-'}
                     </td>
@@ -414,6 +426,19 @@ export default function StoresClient({
                   onChange={e => setModal(m => ({ ...m, data: { ...m.data, store_name: e.target.value } }))}
                 />
               </div>
+
+              <label className="flex items-center justify-between gap-3 p-3 rounded-xl border border-amber-200 bg-amber-50/60 cursor-pointer">
+                <div>
+                  <span className="block text-sm font-bold text-slate-800">☕ カフェ併設店舗</span>
+                  <span className="block text-xs text-slate-500 mt-0.5">カフェ売上（税抜）の別枠入力を有効にする</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(modal.data.has_cafe)}
+                  onChange={e => setModal(m => ({ ...m, data: { ...m.data, has_cafe: e.target.checked } }))}
+                  className="w-5 h-5 accent-amber-600 rounded"
+                />
+              </label>
 
               <div className="pt-4 border-t border-slate-100 flex justify-end gap-2">
                 <button

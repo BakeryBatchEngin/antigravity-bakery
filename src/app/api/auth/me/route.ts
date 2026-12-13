@@ -45,9 +45,9 @@ export async function GET(request: NextRequest) {
     // 店舗一覧: super_admin は全店舗、それ以外は「自社（テナント）の店舗のみ」を返す
     // （他社の店舗名がブラウザに渡らないようにする）
     let storesRes = (sessionData.role === 'super_admin' || sessionData.tenant_id == null)
-      ? await db.all('SELECT id, store_code, store_name FROM stores ORDER BY store_code ASC')
+      ? await db.all('SELECT id, store_code, store_name, COALESCE(has_cafe, false) AS has_cafe FROM stores ORDER BY store_code ASC')
       : await db.all(
-          'SELECT id, store_code, store_name FROM stores WHERE tenant_id = $1 ORDER BY store_code ASC',
+          'SELECT id, store_code, store_name, COALESCE(has_cafe, false) AS has_cafe FROM stores WHERE tenant_id = $1 ORDER BY store_code ASC',
           [sessionData.tenant_id]
         );
 

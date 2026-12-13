@@ -1,15 +1,11 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Camera, Save, Loader2, AlertCircle, MessageSquare, X, PlusCircle, RefreshCw, Sparkles } from 'lucide-react';
+import { Save, Loader2, AlertCircle, MessageSquare, X } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { getCategoryStyle, createCategoryComparator } from '@/lib/productCategories';
 import { addQuarterQty, formatQty, normalizeQuarterQty, stepDownWhole } from '@/lib/quantityUtils';
-
-interface Product {
-  product_code: string;
-  product_name: string;
-}
+import DailySalesPanel from '@/components/waste/DailySalesPanel';
 
 interface WasteRecord {
   productCode: string;
@@ -22,12 +18,6 @@ interface WasteRecord {
   sampleCount?: number; // 試食で使用した数
   category?: string; // 大カテゴリー
   subCategory?: string; // 中カテゴリー（生地の種類）
-}
-
-interface AiDetectedItem {
-  product_code: string;
-  product_name: string;
-  count: number;
 }
 
 // 押しっぱなし（長押し）で連続実行するボタン
@@ -100,7 +90,6 @@ export default function WasteCountPage() {
   const { user } = useAuth();
   const isReadOnly = user?.role === 'hq_loss_viewer';
 
-  const [products, setProducts] = useState<Product[]>([]);
   const [records, setRecords] = useState<WasteRecord[]>([]);
   const [targetDate, setTargetDate] = useState<string>(() => {
     const d = new Date();
@@ -110,12 +99,7 @@ export default function WasteCountPage() {
     return `${y}-${m}-${day}`;
   });
 
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
-  const [captureMode, setCaptureMode] = useState<'overwrite' | 'add'>('overwrite');
-  const [aiDetectedCodes, setAiDetectedCodes] = useState<Set<string>>(new Set());
-  const [lastAiDetections, setLastAiDetections] = useState<AiDetectedItem[]>([]);
-
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [salesDirty, setSalesDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isLoadingTargets, setIsLoadingTargets] = useState(true);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -136,16 +120,16 @@ export default function WasteCountPage() {
   // ロス数直接入力中の文字列ドラフト（小数点入力途中 "1." が消えないように保持）
   const [wasteInputDrafts, setWasteInputDrafts] = useState<Record<string, string>>({});
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
   // 保存済み状態のスナップショット（stateで管理し、保存完了時に確実に再レンダリングして未保存バッジを消す）
   const [savedSnapshot, setSavedSnapshot] = useState<string>('');
 
-  // 未保存の変更があるかどうか判定
-  const isDirty = useMemo(() => {
+  // 未保存の変更があるかどうか判定（ロス記録または実売上パネルのどちらか）
+  const isWasteDirty = useMemo(() => {
     if (!savedSnapshot || records.length === 0) return false;
     return serializeRecords(records) !== savedSnapshot;
   }, [records, savedSnapshot]);
+
+  const isDirty = isWasteDirty || salesDirty;
 
   // 未保存時のページ離脱防止（ブラウザ戻る・タブ閉じ・リンククリック）
   useEffect(() => {
@@ -209,10 +193,7 @@ export default function WasteCountPage() {
   };
 
   useEffect(() => {
-    // 日付変更時はプレビューやAI検出バッジ、保存スナップショット、入力ドラフトをクリア
-    setImagePreview(null);
-    setAiDetectedCodes(new Set());
-    setLastAiDetections([]);
+    // 日付変更時は保存スナップショット、入力ドラフトをクリア
     setMessage(null);
     setSavedSnapshot('');
     setWasteInputDrafts({});
@@ -230,10 +211,6 @@ export default function WasteCountPage() {
           const loaded: WasteRecord[] = [...(data.records || [])].sort(comparator);
           setRecords(loaded);
           setSavedSnapshot(serializeRecords(loaded));
-          setProducts(loaded.map((r: any) => ({
-            product_code: r.productCode,
-            product_name: r.productName
-          })));
         } else {
           setMessage({ type: 'error', text: data.error || 'データの取得に失敗しました' });
         }
@@ -245,107 +222,6 @@ export default function WasteCountPage() {
     };
     fetchTargets();
   }, [targetDate]);
-
-  // カメラ起動トリガー（上書きモード or 追加合算モード）
-  const triggerCamera = (mode: 'overwrite' | 'add') => {
-    if (isReadOnly) return;
-    setCaptureMode(mode);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-      fileInputRef.current.click();
-    }
-  };
-
-  // 画像選択＆AI解析（1024px・品質0.75で高速送信＆認識を両立）
-  const handleImageCapture = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setMessage(null);
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const MAX_WIDTH = 1024;
-        let width = img.width;
-        let height = img.height;
-
-        if (width > MAX_WIDTH) {
-          height = Math.round((height * MAX_WIDTH) / width);
-          width = MAX_WIDTH;
-        }
-
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0, width, height);
-
-        const compressedBase64 = canvas.toDataURL('image/jpeg', 0.75);
-        setImagePreview(compressedBase64);
-        analyzeImage(compressedBase64, captureMode);
-      };
-      img.src = event.target?.result as string;
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const analyzeImage = async (base64Data: string, mode: 'overwrite' | 'add') => {
-    setIsAnalyzing(true);
-    try {
-      const res = await fetch('/api/vision/count-waste', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageBase64: base64Data,
-          products: products
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || '解析に失敗しました');
-
-      const aiResults: AiDetectedItem[] = data.result || [];
-      setLastAiDetections(aiResults);
-
-      if (aiResults.length === 0) {
-        setMessage({
-          type: 'error',
-          text: '写真から対象リストのパンを認識できませんでした。もう少し棚に近づいて撮影するか、手動で入力してください。'
-        });
-        return;
-      }
-
-      const detectedSet = new Set<string>(mode === 'add' ? Array.from(aiDetectedCodes) : []);
-      aiResults.forEach(item => detectedSet.add(item.product_code));
-      setAiDetectedCodes(detectedSet);
-
-      setWasteInputDrafts({});
-      setRecords(prev => prev.map(record => {
-        const found = aiResults.find(r => r.product_code === record.productCode);
-        if (found) {
-          const nextCount = mode === 'add'
-            ? addQuarterQty(record.wasteCount, found.count, { allowNegative: false })
-            : normalizeQuarterQty(found.count);
-          return { ...record, wasteCount: nextCount };
-        }
-        return record;
-      }));
-
-      const totalCounted = aiResults.reduce((sum, item) => sum + item.count, 0);
-      setMessage({
-        type: 'success',
-        text: mode === 'add'
-          ? `AIが ${aiResults.length} 種類（計 ${totalCounted} 個）を認識し、現在のロス数に加算しました！`
-          : `AIが ${aiResults.length} 種類（計 ${totalCounted} 個）を認識し、ロス数に自動入力しました！`
-      });
-    } catch (error: any) {
-      console.error(error);
-      setMessage({ type: 'error', text: error.message });
-    } finally {
-      setIsAnalyzing(false);
-    }
-  };
 
   // 最終入荷数（展開数 = オーダー数 + 納品差異、0以上）を計算するヘルパー
   const getActualDeliveryQty = (rec: WasteRecord): number => {
@@ -585,11 +461,6 @@ export default function WasteCountPage() {
   // クリアボタン: 完売時間・ロス数・コメントをリセット
   const clearRecord = (productCode: string) => {
     clearWasteDraft(productCode);
-    if (aiDetectedCodes.has(productCode)) {
-      const nextSet = new Set(aiDetectedCodes);
-      nextSet.delete(productCode);
-      setAiDetectedCodes(nextSet);
-    }
     setRecords(prev =>
       prev.map(rec =>
         rec.productCode === productCode
@@ -656,7 +527,6 @@ export default function WasteCountPage() {
         body: JSON.stringify({
           targetDate,
           records,
-          imageBase64: imagePreview
         }),
       });
 
@@ -679,7 +549,7 @@ export default function WasteCountPage() {
       <div className="bg-white border-b px-3 sm:px-4 py-3 shadow-sm sticky top-0 z-10 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <h1 className="text-base sm:text-xl font-bold text-gray-800 truncate">
-            {isReadOnly ? 'ロス数完売時間（閲覧専用）' : 'ロス数完売時間入力'}
+            {isReadOnly ? '実売上・ロス記録（閲覧専用）' : '実売上・ロス・完売時間入力'}
           </h1>
           {isReadOnly && (
             <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 border border-teal-300 whitespace-nowrap flex-shrink-0">
@@ -725,97 +595,21 @@ export default function WasteCountPage() {
 
       <main className="max-w-4xl mx-auto p-3 sm:p-4 space-y-4">
         {/* 本部閲覧モード案内バナー */}
-        {isReadOnly ? (
+        {isReadOnly && (
           <div className="bg-teal-50 border border-teal-200 text-teal-900 px-4 py-3 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 shadow-2xs">
             <span>👁️</span>
             <span>
-              本部閲覧モード（閲覧専用）です。ヘッダーの「🏪 店舗」切替や右上の日付ボタンから、各店舗のロス・試食・完売時間の記録を確認できます（編集・保存はできません）。
+              本部閲覧モード（閲覧専用）です。ヘッダーの「🏪 店舗」切替や右上の日付ボタンから、各店舗の実売上（レシート写真含む）・ロス・試食・完売時間の記録を確認できます（編集・保存はできません）。
             </span>
           </div>
-        ) : (
-        /* カメラ撮影エリア */
-        <div className="bg-white p-4 rounded-xl shadow-sm text-center space-y-3">
-          <input
-            type="file"
-            accept="image/*"
-            capture="environment"
-            ref={fileInputRef}
-            className="hidden"
-            onChange={handleImageCapture}
-          />
-
-          {!imagePreview ? (
-            <button
-              type="button"
-              disabled={isAnalyzing || records.length === 0}
-              onClick={() => triggerCamera('overwrite')}
-              className="w-full py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow transition-colors text-base"
-            >
-              <Camera className="w-5 h-5" />
-              棚の写真を撮影して自動カウント
-            </button>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                disabled={isAnalyzing}
-                onClick={() => triggerCamera('add')}
-                className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl font-bold flex items-center justify-center gap-1.5 shadow transition-colors text-sm sm:text-base"
-              >
-                <PlusCircle className="w-5 h-5" />
-                別の棚を追加撮影（個数を合算）
-              </button>
-              <button
-                type="button"
-                disabled={isAnalyzing}
-                onClick={() => triggerCamera('overwrite')}
-                className="w-full py-2.5 bg-slate-600 hover:bg-slate-700 disabled:opacity-50 text-white rounded-xl font-bold flex items-center justify-center gap-1.5 shadow transition-colors text-sm sm:text-base"
-              >
-                <RefreshCw className="w-4 h-4" />
-                写真を撮り直す（上書き）
-              </button>
-            </div>
-          )}
-
-          {imagePreview && (
-            <div className="mt-2 relative rounded-lg overflow-hidden border">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={imagePreview} alt="Preview" className="w-full h-auto object-cover max-h-56" />
-              {isAnalyzing && (
-                <div className="absolute inset-0 bg-black/50 flex flex-col items-center justify-center text-white backdrop-blur-sm">
-                  <Loader2 className="w-8 h-8 animate-spin mb-1" />
-                  <p className="font-bold text-sm">AIがパンと値札を解析・カウント中...</p>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 今回の撮影でAIが検出した商品のサマリー */}
-          {lastAiDetections.length > 0 && !isAnalyzing && (
-            <div className="bg-blue-50/80 border border-blue-200 rounded-lg p-2.5 text-left">
-              <div className="flex items-center gap-1 text-xs font-bold text-blue-800 mb-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                <span>直近の写真からAIが検出したパン:</span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {lastAiDetections.map(item => {
-                  const matchedProduct = records.find(r => r.productCode === item.product_code);
-                  const displayName = matchedProduct?.productName || item.product_name || item.product_code;
-                  return (
-                    <span
-                      key={item.product_code}
-                      className="inline-flex items-center gap-1 bg-white border border-blue-200 text-blue-900 text-xs font-bold px-2 py-0.5 rounded-full shadow-2xs"
-                    >
-                      <span>{displayName}</span>
-                      <span className="text-blue-600 font-black">{item.count}個</span>
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
         )}
+
+        {/* 本日のレジ実売上（税抜）入力・閲覧パネル（パン ＋ カフェ併設店舗はカフェも表示） */}
+        <DailySalesPanel
+          targetDate={targetDate}
+          isReadOnly={isReadOnly}
+          onDirtyChange={setSalesDirty}
+        />
 
         {/* メッセージ表示 */}
         {message && (
@@ -839,7 +633,6 @@ export default function WasteCountPage() {
             </div>
           ) : (
             records.map(record => {
-            const isAiCounted = aiDetectedCodes.has(record.productCode);
             const style = getCategoryStyle(record.category, record.productCode);
             const showSubBadge = Boolean(record.subCategory && record.subCategory !== record.category);
             const actualDeliveryQty = getActualDeliveryQty(record);
@@ -859,14 +652,12 @@ export default function WasteCountPage() {
                 className={`border-2 rounded-xl sm:rounded-2xl shadow-xs p-2 sm:p-2.5 transition-all hover:shadow-sm ${style.cardBg} ${
                   isOverLimit
                     ? 'border-red-500 ring-2 ring-red-200'
-                    : isAiCounted
-                    ? 'border-blue-500 ring-2 ring-blue-200/70'
                     : style.cardBorder
                 }`}
               >
 {/* 上段（1行目）: 商品名 ＆ 発注数・納品差異（コメント・クリアは2行目右端へ移動して商品名領域を最大化） */}
                 <div className="flex items-center justify-between gap-1.5 border-b border-gray-100 pb-1.5 mb-1.5">
-                  {/* 左: 商品名 ＋ カテゴリーバッジ（スマホでは完全非表示、タブレット以上のみ表示） ＋ AI認識バッジ */}
+                  {/* 左: 商品名 ＋ カテゴリーバッジ（スマホでは完全非表示、タブレット以上のみ表示） */}
                   <div className="flex items-center gap-1 flex-1 min-w-0">
                     {record.category && (
                       <span
@@ -883,11 +674,6 @@ export default function WasteCountPage() {
                     <span className="text-xs sm:text-sm font-bold text-gray-900 leading-tight truncate">
                       {record.productName}
                     </span>
-                    {isAiCounted && (
-                      <span className="inline-flex items-center gap-0.5 bg-blue-100 text-blue-700 text-[9px] font-black px-1 py-0.2 rounded-full whitespace-nowrap flex-shrink-0">
-                        ✨AI
-                      </span>
-                    )}
                   </div>
 
                   {/* 右: オーダー数 ＋ 納品差異バッジ ＋ 納品差異ステッパー［ー］［＋］［1/4］ */}
@@ -1092,9 +878,9 @@ export default function WasteCountPage() {
                     ⚠️ 上限超過: {overLimitRecords.length}品目
                   </span>
                 )}
-                {isDirty && overLimitRecords.length === 0 && (
+                {isWasteDirty && overLimitRecords.length === 0 && (
                   <span className="text-amber-800 font-bold bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md text-[11px] sm:text-xs">
-                    ● 未保存の変更あり
+                    ● ロス未保存の変更あり
                   </span>
                 )}
               </>
@@ -1107,13 +893,13 @@ export default function WasteCountPage() {
               className={`py-3 px-8 rounded-xl font-bold flex items-center justify-center gap-2 shadow-md disabled:opacity-50 transition-colors text-base text-white ${
                 overLimitRecords.length > 0
                   ? 'bg-red-600 hover:bg-red-700 active:bg-red-800 ring-2 ring-red-300'
-                  : isDirty
+                  : isWasteDirty
                   ? 'bg-amber-600 hover:bg-amber-700 active:bg-amber-800 ring-2 ring-amber-300'
                   : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800'
               }`}
             >
               {isSaving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}
-              {isSaving ? '店舗データ保存中...' : '店舗データを保存する'}
+              {isSaving ? 'ロスデータ保存中...' : 'ロスデータを保存する'}
             </button>
           )}
         </div>

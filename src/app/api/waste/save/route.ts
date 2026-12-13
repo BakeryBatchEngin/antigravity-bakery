@@ -14,7 +14,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: '本部閲覧権限ではロス記録の保存はできません（閲覧専用です）。' }, { status: 403 });
     }
 
-    const { targetDate, records, imageBase64 } = await req.json();
+    const { targetDate, records } = await req.json();
 
     if (!targetDate || !records || !Array.isArray(records)) {
       return NextResponse.json({ error: '不正なリクエストデータです。' }, { status: 400 });
@@ -142,54 +142,6 @@ export async function POST(req: Request) {
             `INSERT INTO waste_records (store_id, target_date, product_code, product_name, order_quantity, waste_count, sold_out_time, comment, delivery_diff, sample_count)
              VALUES ${placeholders}`,
             flatValues
-          );
-        }
-      }
-
-      // 学習データとして画像と確定した正解カウントを保存
-      if (imageBase64) {
-        // AIのFew-shot学習精度を高めるため product_code, product_name, count をセットで記録
-        const resultsJson = JSON.stringify(
-          records
-            .map((r: any) => ({
-              product_code: r.productCode,
-              product_name: r.productName,
-              count: normalizeQuarterQty(r.wasteCount),
-            }))
-            .filter((r: any) => r.count > 0)
-        );
-
-        // 同じ店舗・同じ日付の学習ログが既にあれば上書き更新し、過去3件の枠が同日の再保存で埋まるのを防ぐ
-        const existingPhotoLog = await txDb.get(
-          `SELECT id FROM waste_photo_logs WHERE store_id = ? AND target_date = ? ORDER BY id DESC LIMIT 1`,
-          [effectiveStoreId, targetDate]
-        );
-
-        if (existingPhotoLog) {
-          await txDb.run(
-            `UPDATE waste_photo_logs
-             SET image_base64 = ?, results_json = ?, created_at = CURRENT_TIMESTAMP
-             WHERE id = ?`,
-            [imageBase64, resultsJson, existingPhotoLog.id]
-          );
-        } else {
-          await txDb.run(
-            `INSERT INTO waste_photo_logs (store_id, target_date, image_base64, results_json) VALUES (?, ?, ?, ?)`,
-            [effectiveStoreId, targetDate, imageBase64, resultsJson]
-          );
-        }
-
-        // 店舗ごとに直近3件のみを保持し、4件目以降の古い写真ログを自動削除（DB容量の肥大化を防止）
-        const recentPhotoLogs = (await txDb.all(
-          `SELECT id FROM waste_photo_logs WHERE store_id = ? ORDER BY id DESC LIMIT 3`,
-          [effectiveStoreId]
-        )) as { id: number }[];
-        if (recentPhotoLogs && recentPhotoLogs.length >= 3) {
-          const keepIds = recentPhotoLogs.map((r: { id: number }) => r.id);
-          const placeholders = keepIds.map(() => '?').join(',');
-          await txDb.run(
-            `DELETE FROM waste_photo_logs WHERE store_id = ? AND id NOT IN (${placeholders})`,
-            [effectiveStoreId, ...keepIds]
           );
         }
       }

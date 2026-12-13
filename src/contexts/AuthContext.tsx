@@ -14,7 +14,9 @@ export interface AuthUser {
 
 export interface AuthStore {
   id: number;
+  store_code?: string;
   store_name: string;
+  has_cafe?: boolean;
   [key: string]: any;
 }
 

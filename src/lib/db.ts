@@ -506,8 +506,10 @@ export async function initDb() {
       tenant_id  INTEGER REFERENCES tenants(id) ON DELETE SET NULL,
       store_code TEXT UNIQUE NOT NULL,
       store_name TEXT NOT NULL,
+      has_cafe   BOOLEAN NOT NULL DEFAULT FALSE,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
+    ALTER TABLE stores ADD COLUMN IF NOT EXISTS has_cafe BOOLEAN NOT NULL DEFAULT FALSE;
   `);
 
   await database.exec(`
@@ -649,6 +651,50 @@ export async function initDb() {
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       UNIQUE(store_id, target_date)
     );
+  `);
+
+  // 日別実売上データ（パン売上・カフェ売上・軽量テーブル）
+  await database.exec(`
+    CREATE TABLE IF NOT EXISTS daily_sales_records (
+      id SERIAL PRIMARY KEY,
+      store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+      target_date TEXT NOT NULL,
+      sales_type TEXT NOT NULL CHECK (sales_type IN ('bakery', 'cafe')),
+      net_sales INTEGER NOT NULL CHECK (net_sales >= 0),
+      tax_amount INTEGER DEFAULT NULL CHECK (tax_amount IS NULL OR tax_amount >= 0),
+      gross_sales INTEGER DEFAULT NULL CHECK (gross_sales IS NULL OR gross_sales >= 0),
+      receipt_date TEXT DEFAULT NULL,
+      customer_count INTEGER DEFAULT NULL CHECK (customer_count IS NULL OR customer_count >= 0),
+      item_count INTEGER DEFAULT NULL CHECK (item_count IS NULL OR item_count >= 0),
+      cash_sales INTEGER DEFAULT NULL CHECK (cash_sales IS NULL OR cash_sales >= 0),
+      input_method TEXT NOT NULL DEFAULT 'manual' CHECK (input_method IN ('ocr', 'manual', 'ocr_edited')),
+      memo TEXT DEFAULT '',
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (store_id, target_date, sales_type)
+    );
+    ALTER TABLE daily_sales_records ADD COLUMN IF NOT EXISTS cash_sales INTEGER DEFAULT NULL;
+    CREATE INDEX IF NOT EXISTS idx_daily_sales_records_store_date ON daily_sales_records(store_id, target_date);
+    CREATE INDEX IF NOT EXISTS idx_daily_sales_records_date ON daily_sales_records(target_date);
+  `);
+
+  // 日別レシート画像データ専用テーブル（自動削除なし・永続保存）
+  await database.exec(`
+    CREATE TABLE IF NOT EXISTS daily_sales_receipts (
+      id SERIAL PRIMARY KEY,
+      sales_record_id INTEGER NOT NULL UNIQUE REFERENCES daily_sales_records(id) ON DELETE CASCADE,
+      store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+      target_date TEXT NOT NULL,
+      sales_type TEXT NOT NULL CHECK (sales_type IN ('bakery', 'cafe')),
+      image_base64 TEXT NOT NULL,
+      image_size_bytes INTEGER NOT NULL DEFAULT 0,
+      ocr_raw_json JSONB DEFAULT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (store_id, target_date, sales_type)
+    );
+    CREATE INDEX IF NOT EXISTS idx_daily_sales_receipts_store_date ON daily_sales_receipts(store_id, target_date);
   `);
 
   // 監査ログ用テーブルの追加・拡張

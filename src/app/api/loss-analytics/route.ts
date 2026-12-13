@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { getSessionUser } from '@/lib/session';
 import { resolveLossStoreId, STORE_SWITCHABLE_ROLES } from '@/lib/lossStore';
-import { normalizeCostPrice } from '@/lib/productCategories';
+import { normalizeCostPrice, buildCategoryGroupsFromRows, createCategoryComparator } from '@/lib/productCategories';
 import { addQuarterQty, formatQty, normalizeQuarterQty, roundYen } from '@/lib/quantityUtils';
 import {
   getWeekRange,
@@ -101,14 +101,22 @@ async function buildDailyAnalytics(db: any, storeId: number, targetDate: string,
     wasteMap.set(w.product_code, w);
   }
 
-  // 5. 商品コードのユニオン
+  // 5. 日別実売上（パン販売・税抜）の取得（カフェ売上はロス率計算から完全に分離するため取得しない）
+  const bakerySalesRow = await db.get(
+    `SELECT net_sales, tax_amount, gross_sales, input_method
+     FROM daily_sales_records
+     WHERE store_id = ? AND target_date = ? AND sales_type = 'bakery'`,
+    [storeId, targetDate]
+  );
+
+  // 6. 商品コードのユニオン
   const allCodes = new Set<string>([...orderMap.keys(), ...wasteMap.keys()]);
   const isWasteRecorded = wasteRecords.length > 0;
 
   const rows: any[] = [];
   let totalOrderAmount = 0;
   let totalDeliveryAmount = 0;
-  let totalSoldAmount = 0;
+  let totalEstimatedSoldAmount = 0;
   let totalWasteAmount = 0;
   let totalSampleAmount = 0;
   let totalWasteCostRaw = 0;
@@ -204,12 +212,35 @@ async function buildDailyAnalytics(db: any, storeId: number, targetDate: string,
 
     totalOrderAmount += orderAmount;
     totalDeliveryAmount += actualDeliveryAmount;
-    totalSoldAmount += soldAmount;
+    totalEstimatedSoldAmount += soldAmount;
     totalWasteAmount += wasteAmount;
     totalSampleAmount += sampleAmount;
     totalWasteCostRaw += wasteCostRaw;
     totalSampleCostRaw += sampleCostRaw;
   }
+
+  // 実売上が登録されていれば実売上（パン税抜）を最優先、未入力日は従来の計算売上へフォールバック（案B）
+  const hasActualSales = bakerySalesRow !== null && bakerySalesRow !== undefined;
+  const totalSoldAmount = hasActualSales ? Number(bakerySalesRow.net_sales) : totalEstimatedSoldAmount;
+  const salesSource: 'actual' | 'estimated' | 'unrecorded' = hasActualSales
+    ? 'actual'
+    : isWasteRecorded
+    ? 'estimated'
+    : 'unrecorded';
+  const actualSalesInfo = hasActualSales
+    ? {
+        netSales: Number(bakerySalesRow.net_sales),
+        taxAmount:
+          bakerySalesRow.tax_amount !== null && bakerySalesRow.tax_amount !== undefined
+            ? Number(bakerySalesRow.tax_amount)
+            : null,
+        grossSales:
+          bakerySalesRow.gross_sales !== null && bakerySalesRow.gross_sales !== undefined
+            ? Number(bakerySalesRow.gross_sales)
+            : null,
+        inputMethod: bakerySalesRow.input_method || 'manual',
+      }
+    : null;
 
   // 原価合計は小数で厳密合算した後に円単位（整数）へ四捨五入
   const totalWasteCost = roundYen(totalWasteCostRaw);
@@ -240,6 +271,9 @@ async function buildDailyAnalytics(db: any, storeId: number, targetDate: string,
     locationCharacteristics: profile?.location_characteristics || '',
     summary: {
       soldAmount: totalSoldAmount,
+      estimatedSoldAmount: totalEstimatedSoldAmount,
+      salesSource,
+      actualSalesInfo,
       orderAmount: totalOrderAmount,
       deliveryAmount: totalDeliveryAmount,
       wasteAmount: totalWasteAmount,
@@ -355,13 +389,15 @@ async function buildPeriodAnalytics(
   const masterMap = new Map<string, any>();
   const categorySet = new Set<string>();
   for (const m of masterRows) {
-    const cat = (m.category || '').trim() || '未分類';
+    const rawCat = (m.category || '').trim();
+    const cat = rawCat || '未分類';
     masterMap.set(m.product_code, {
       code: m.product_code,
       name: m.product_name,
       price: Number(m.retail_price ?? 0),
       costPrice: normalizeCostPrice(m.cost_price),
       category: cat,
+      rawCategory: rawCat,
       subCategory: (m.sub_category || '').trim(),
     });
     categorySet.add(cat);
@@ -382,6 +418,18 @@ async function buildPeriodAnalytics(
      WHERE store_id IN (${placeholders}) AND target_date >= ? AND target_date <= ?`,
     [...storeIds, startDate, endDate]
   ) : [];
+
+  // 4-2. 日別実売上（パン販売・税抜のみ。カフェ売上はロス率計算から分離）
+  const actualBakeryRows = storeIds.length > 0 ? await db.all(
+    `SELECT store_id, target_date, net_sales
+     FROM daily_sales_records
+     WHERE store_id IN (${placeholders}) AND target_date >= ? AND target_date <= ? AND sales_type = 'bakery'`,
+    [...storeIds, startDate, endDate]
+  ) : [];
+  const actualBakeryMap = new Map<string, number>();
+  for (const r of actualBakeryRows) {
+    actualBakeryMap.set(`${r.store_id}__${r.target_date}`, Number(r.net_sales));
+  }
 
   // 5. 日付 × 店舗 × 商品コードごとの実績マップを構築
   interface MergedItem {
@@ -506,6 +554,9 @@ async function buildPeriodAnalytics(
   // 6. 各セグメントの集計
   interface SegmentMetricInternal {
     soldAmount: number;
+    estimatedSoldAmount: number;
+    actualSalesDays: number;
+    estimatedSalesDays: number;
     orderAmount: number;
     deliveryAmount: number;
     wasteAmount: number;
@@ -522,6 +573,9 @@ async function buildPeriodAnalytics(
 
   const segmentMetrics: SegmentMetricInternal[] = segments.map(() => ({
     soldAmount: 0,
+    estimatedSoldAmount: 0,
+    actualSalesDays: 0,
+    estimatedSalesDays: 0,
     orderAmount: 0,
     deliveryAmount: 0,
     wasteAmount: 0,
@@ -570,12 +624,23 @@ async function buildPeriodAnalytics(
   }
   const productAggMap = new Map<string, ProductAgg>();
 
+  // 店舗×日付ごとの計算売上を保持（実売上未入力日のフォールバック用）
+  const estimatedStoreDayMap = new Map<string, { date: string; amount: number }>();
+
   // アイテムを集計に反映
   for (const item of allMergedItems) {
+    const sdKey = `${item.storeId}__${item.date}`;
+    const prevEst = estimatedStoreDayMap.get(sdKey);
+    if (prevEst) {
+      prevEst.amount += item.soldAmount;
+    } else {
+      estimatedStoreDayMap.set(sdKey, { date: item.date, amount: item.soldAmount });
+    }
+
     const sIdx = dateToSegmentIdx.get(item.date);
     if (sIdx !== undefined && sIdx >= 0 && sIdx < segmentMetrics.length) {
       const sm = segmentMetrics[sIdx];
-      sm.soldAmount += item.soldAmount;
+      sm.estimatedSoldAmount += item.soldAmount;
       sm.orderAmount += item.orderAmount;
       sm.deliveryAmount += item.deliveryAmount;
       sm.wasteAmount += item.wasteAmount;
@@ -617,6 +682,29 @@ async function buildPeriodAnalytics(
     pAgg.wasteCostRaw += item.wasteCostRaw;
   }
 
+  // 店舗×日付単位で実売上優先・未入力日は計算売上（案B）でセグメント売上を確定
+  const allStoreDayKeys = new Set<string>([
+    ...recordedStoreDays,
+    ...actualBakeryMap.keys(),
+    ...estimatedStoreDayMap.keys(),
+  ]);
+  for (const sdKey of allStoreDayKeys) {
+    const dateStr = sdKey.split('__')[1];
+    const sIdx = dateToSegmentIdx.get(dateStr);
+    if (sIdx === undefined || sIdx < 0 || sIdx >= segmentMetrics.length) continue;
+
+    const sm = segmentMetrics[sIdx];
+    const actualSales = actualBakeryMap.get(sdKey);
+    if (actualSales !== undefined) {
+      sm.soldAmount += actualSales;
+      sm.actualSalesDays += 1;
+    } else if (recordedStoreDays.has(sdKey)) {
+      const est = estimatedStoreDayMap.get(sdKey)?.amount || 0;
+      sm.soldAmount += est;
+      sm.estimatedSalesDays += 1;
+    }
+  }
+
   // セグメントごとの原価丸め＆比率計算
   segmentMetrics.forEach(sm => {
     sm.wasteCost = roundYen(sm.wasteCostRaw);
@@ -637,6 +725,9 @@ async function buildPeriodAnalytics(
 
   // 期間総合計（サマリー）
   let totalSoldAmount = 0;
+  let totalEstimatedSoldAmount = 0;
+  let totalActualSalesDays = 0;
+  let totalEstimatedSalesDays = 0;
   let totalOrderAmount = 0;
   let totalDeliveryAmount = 0;
   let totalWasteAmount = 0;
@@ -645,6 +736,9 @@ async function buildPeriodAnalytics(
   let totalSampleCostRaw = 0;
   segmentMetrics.forEach(sm => {
     totalSoldAmount += sm.soldAmount;
+    totalEstimatedSoldAmount += sm.estimatedSoldAmount;
+    totalActualSalesDays += sm.actualSalesDays;
+    totalEstimatedSalesDays += sm.estimatedSalesDays;
     totalOrderAmount += sm.orderAmount;
     totalDeliveryAmount += sm.deliveryAmount;
     totalWasteAmount += sm.wasteAmount;
@@ -660,8 +754,21 @@ async function buildPeriodAnalytics(
   const productAggList = Array.from(productAggMap.values());
   const unregisteredCostCount = productAggList.filter(p => p.costPrice <= 0).length;
 
+  const salesSource: 'actual' | 'mixed' | 'estimated' | 'unrecorded' =
+    totalActualSalesDays > 0 && totalEstimatedSalesDays === 0
+      ? 'actual'
+      : totalActualSalesDays > 0 && totalEstimatedSalesDays > 0
+      ? 'mixed'
+      : totalEstimatedSalesDays > 0
+      ? 'estimated'
+      : 'unrecorded';
+
   const summary = {
     soldAmount: totalSoldAmount,
+    estimatedSoldAmount: totalEstimatedSoldAmount,
+    actualSalesDays: totalActualSalesDays,
+    estimatedSalesDays: totalEstimatedSalesDays,
+    salesSource,
     orderAmount: totalOrderAmount,
     deliveryAmount: totalDeliveryAmount,
     wasteAmount: totalWasteAmount,
@@ -785,6 +892,87 @@ async function buildPeriodAnalytics(
     (a, b) => b.totalSoldAmount - a.totalSoldAmount
   );
 
+  // 8. 週次モード専用：縦軸「商品名（デフォルトは大分類・中分類順）」× 横軸「月曜〜日曜（オーダー数・ロス数）」マトリクス
+  let weeklyProductMatrix: any[] = [];
+  let weeklyProductTotals: {
+    days: { orderQty: number; wasteCount: number }[];
+    totalOrderQty: number;
+    totalWasteCount: number;
+  } | null = null;
+
+  if (mode === 'week') {
+    let categoryGroups = buildCategoryGroupsFromRows([]);
+    if (tenantId) {
+      try {
+        const catRows = await db.all(
+          `SELECT major_category, sub_category, major_sort_order, sub_sort_order
+           FROM store_product_categories
+           WHERE tenant_id = ?
+           ORDER BY major_sort_order ASC, sub_sort_order ASC, id ASC`,
+          [tenantId]
+        );
+        categoryGroups = buildCategoryGroupsFromRows(catRows);
+      } catch {
+        categoryGroups = buildCategoryGroupsFromRows([]);
+      }
+    }
+
+    const matrixMap = new Map<
+      string,
+      {
+        productCode: string;
+        productName: string;
+        category: string;
+        subCategory: string;
+        days: { orderQty: number; wasteCount: number }[];
+        totalOrderQty: number;
+        totalWasteCount: number;
+      }
+    >();
+
+    const totalDays = segments.map(() => ({ orderQty: 0, wasteCount: 0 }));
+    let grandTotalOrderQty = 0;
+    let grandTotalWasteCount = 0;
+
+    for (const item of allMergedItems) {
+      const sIdx = dateToSegmentIdx.get(item.date);
+      if (sIdx === undefined || sIdx < 0 || sIdx >= segments.length) continue;
+
+      let row = matrixMap.get(item.productCode);
+      if (!row) {
+        const master = masterMap.get(item.productCode);
+        row = {
+          productCode: item.productCode,
+          productName: item.productName,
+          category: master?.rawCategory || '',
+          subCategory: master?.subCategory || '',
+          days: segments.map(() => ({ orderQty: 0, wasteCount: 0 })),
+          totalOrderQty: 0,
+          totalWasteCount: 0,
+        };
+        matrixMap.set(item.productCode, row);
+      }
+
+      row.days[sIdx].orderQty = addQuarterQty(row.days[sIdx].orderQty, item.orderQty, { allowNegative: false });
+      row.days[sIdx].wasteCount = addQuarterQty(row.days[sIdx].wasteCount, item.wasteCount, { allowNegative: false });
+      row.totalOrderQty = addQuarterQty(row.totalOrderQty, item.orderQty, { allowNegative: false });
+      row.totalWasteCount = addQuarterQty(row.totalWasteCount, item.wasteCount, { allowNegative: false });
+
+      totalDays[sIdx].orderQty = addQuarterQty(totalDays[sIdx].orderQty, item.orderQty, { allowNegative: false });
+      totalDays[sIdx].wasteCount = addQuarterQty(totalDays[sIdx].wasteCount, item.wasteCount, { allowNegative: false });
+      grandTotalOrderQty = addQuarterQty(grandTotalOrderQty, item.orderQty, { allowNegative: false });
+      grandTotalWasteCount = addQuarterQty(grandTotalWasteCount, item.wasteCount, { allowNegative: false });
+    }
+
+    const comparator = createCategoryComparator(categoryGroups);
+    weeklyProductMatrix = Array.from(matrixMap.values()).sort(comparator);
+    weeklyProductTotals = {
+      days: totalDays,
+      totalOrderQty: grandTotalOrderQty,
+      totalWasteCount: grandTotalWasteCount,
+    };
+  }
+
   const isAllStores = stores.length > 1;
   const storeDisplay = isAllStores
     ? { id: 'all', name: '全店舗合算', code: 'ALL', isAllStores: true, storeCount: stores.length }
@@ -806,7 +994,9 @@ async function buildPeriodAnalytics(
     summary,
     segments: segments.map((seg, idx) => {
       const hasRecordedData = seg.dates.some(d => {
-        return stores.some(s => recordedStoreDays.has(`${s.id}__${d}`));
+        return stores.some(
+          s => recordedStoreDays.has(`${s.id}__${d}`) || actualBakeryMap.has(`${s.id}__${d}`)
+        );
       });
       const sm = segmentMetrics[idx];
       return {
@@ -816,6 +1006,9 @@ async function buildPeriodAnalytics(
         hasRecordedData,
         metrics: {
           soldAmount: sm.soldAmount,
+          estimatedSoldAmount: sm.estimatedSoldAmount,
+          actualSalesDays: sm.actualSalesDays,
+          estimatedSalesDays: sm.estimatedSalesDays,
           orderAmount: sm.orderAmount,
           deliveryAmount: sm.deliveryAmount,
           wasteAmount: sm.wasteAmount,
@@ -836,6 +1029,8 @@ async function buildPeriodAnalytics(
       topEarlySoldOut,
     },
     categoryBreakdown,
+    weeklyProductMatrix,
+    weeklyProductTotals,
   };
 }
 
@@ -1043,6 +1238,13 @@ export async function POST(req: Request) {
         ? `\n- ※補足: 取扱商品のうち ${data.summary.unregisteredCostCount}品目は原価未登録（0円扱い）のため、原価系指標は登録済み商品の集計値です。`
         : '';
 
+    const salesLabelNote =
+      data.summary.salesSource === 'actual'
+        ? 'レジ実売上・税抜'
+        : data.summary.salesSource === 'estimated'
+        ? '計算上の推計売上 ※レジ実売上未入力'
+        : '未確定';
+
     // Geminiへのプロンプト作成
     const prompt = `あなたは全国のベーカリーのロス削減と売上最大化を支援するシニアベーカリー経営コンサルタントです。
 以下の店舗の【基礎データ（営業時間・立地条件）】と【${data.targetDate}（${data.dayJaLabel}曜日）の販売・ロス実績】を総合的に分析し、店長に向けた具体的で励みになる実践的な改善アドバイス（200〜300文字程度）を作成してください。
@@ -1053,7 +1255,7 @@ export async function POST(req: Request) {
 - 立地条件・客層の特徴: ${data.locationCharacteristics || '（未設定）'}
 
 【本日の実績サマリー】
-- 販売総額: ¥${data.summary.soldAmount.toLocaleString()}
+- パン販売総額（${salesLabelNote}）: ¥${data.summary.soldAmount.toLocaleString()}
 - 発注総額: ¥${data.summary.orderAmount.toLocaleString()}
 - 納品総額: ¥${data.summary.deliveryAmount.toLocaleString()}
 - ロス総額（売価ベース）: ¥${data.summary.wasteAmount.toLocaleString()}（ロス率: ${(data.summary.wasteRate * 100).toFixed(2)}%）
