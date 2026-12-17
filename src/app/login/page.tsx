@@ -6,7 +6,6 @@ import { useRouter } from 'next/navigation';
 export default function LoginPage() {
   const isProduction = process.env.NODE_ENV === 'production';
   const bgClass = isProduction ? "bg-slate-50" : "bg-orange-50";
-  const textClass = isProduction ? "text-slate-900" : "text-orange-950";
   const subtitleClass = isProduction ? "text-slate-500" : "text-orange-700";
   const formCardClass = isProduction ? "bg-white border-slate-200" : "bg-white border-orange-200";
   const inputBgClass = isProduction ? "bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-slate-500" : "bg-orange-50 border-orange-200 text-orange-950 placeholder:text-orange-400 focus:border-amber-500";
@@ -53,18 +52,10 @@ export default function LoginPage() {
     <div className={`min-h-screen flex flex-col items-center justify-center ${bgClass} p-4 sm:p-6`}>
       <div className="w-full max-w-md">
         
-        {/* ロゴ・タイトル部分（クリスマス期間限定ロゴ: 12/25まで） */}
+        {/* ロゴ・タイトル部分 */}
         <div className="text-center mb-6">
-          <div className="flex justify-center mb-3">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/img/xmas/joyeux-noel-2026.png"
-              alt="Joyeux Noël 2026 ご予約受付中 - Maison Kayser Paris"
-              className="w-full max-w-[380px] sm:max-w-[440px] h-auto object-contain drop-shadow-sm transition-transform hover:scale-105 duration-300"
-            />
-          </div>
-          <p className={`font-black text-sm sm:text-base tracking-wide ${subtitleClass}`}>
-            ベーカリー支援ツール　Christmas Ver.
+          <p className={`font-black text-base sm:text-lg tracking-wide ${subtitleClass}`}>
+            ベーカリー支援ツール
           </p>
         </div>
 
@@ -133,7 +124,7 @@ export default function LoginPage() {
         {/* バージョン表示 */}
         <div className="text-center mt-10">
           <p className="text-slate-500 text-sm font-medium">
-            Ver. 5.58AI
+            Ver. 5.59AI
           </p>
         </div>
 
